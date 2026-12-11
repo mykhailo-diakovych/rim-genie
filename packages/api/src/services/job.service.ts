@@ -86,7 +86,7 @@ export function sendToTechnician(invoiceId: string, options: { bypassApproval: b
 export function acceptJob(jobId: string, technicianId: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -121,7 +121,7 @@ export function completeJob(jobId: string) {
         const [target] = await tx
           .select({ invoiceId: job.invoiceId })
           .from(job)
-          .where(eq(job.id, jobId));
+          .where(and(eq(job.id, jobId), isNull(job.deletedAt)));
         if (!target) return { type: "notFound" } as const;
 
         // Locking the invoice serializes completions of its jobs, so when the last two jobs
@@ -150,7 +150,13 @@ export function completeJob(jobId: string) {
         const [open] = await tx
           .select({ count: sql<number>`count(*)::int` })
           .from(job)
-          .where(and(eq(job.invoiceId, target.invoiceId), ne(job.status, "completed")));
+          .where(
+            and(
+              eq(job.invoiceId, target.invoiceId),
+              ne(job.status, "completed"),
+              isNull(job.deletedAt),
+            ),
+          );
 
         return { type: "ok", job: updated!, invoiceCompleted: open?.count === 0 } as const;
       }),

@@ -27,7 +27,7 @@ import {
   sentToCashierInvoice,
   unassignedJob,
 } from "../lib/classifications";
-import { lastPaymentAt } from "../lib/invoice-queries";
+import { dashboardReportsRouter } from "./dashboard-reports";
 
 const rangeSchema = z.object({
   dateFrom: z.string().datetime().optional(),
@@ -168,6 +168,7 @@ const attentionInvoiceColumns = {
 };
 
 export const dashboardRouter = {
+  ...dashboardReportsRouter,
   metrics: protectedProcedure.input(rangeSchema).handler(async ({ input, context }) => {
     const range = toRange(input);
     const prev = previousRange(range);
@@ -324,47 +325,6 @@ export const dashboardRouter = {
       })),
     };
   }),
-
-  latestInvoices: protectedProcedure
-    .input(
-      rangeSchema.extend({
-        page: z.number().int().min(1).default(1),
-        pageSize: z.number().int().min(1).max(100).default(10),
-      }),
-    )
-    .handler(async ({ input, context }) => {
-      const where = and(
-        within(invoice.createdAt, toRange(input)),
-        sentToCashierInvoice(),
-        invoiceAtLocation(context.locationId),
-      );
-
-      const [rows, [totalRow]] = await Promise.all([
-        db
-          .select({
-            id: invoice.id,
-            invoiceNumber: invoice.invoiceNumber,
-            total: invoice.total,
-            status: invoice.status,
-            createdAt: invoice.createdAt,
-            paidAt:
-              sql<Date | null>`case when ${invoice.status} = 'paid' then ${lastPaymentAt} end`.mapWith(
-                payment.createdAt,
-              ),
-            customerName: customer.name,
-            customerEmail: customer.email,
-          })
-          .from(invoice)
-          .innerJoin(customer, eq(invoice.customerId, customer.id))
-          .where(where)
-          .orderBy(desc(invoice.createdAt))
-          .limit(input.pageSize)
-          .offset((input.page - 1) * input.pageSize),
-        db.select({ count: count() }).from(invoice).where(where),
-      ]);
-
-      return { rows, total: totalRow?.count ?? 0 };
-    }),
 
   attentionRequired: protectedProcedure.handler(async ({ context }) => {
     const loc = context.locationId;

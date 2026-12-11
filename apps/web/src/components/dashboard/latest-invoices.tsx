@@ -1,39 +1,25 @@
-import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, Mail } from "lucide-react";
+import { ChevronRight, Mail, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { formatBusinessDateTime } from "@rim-genie/db/format-date";
 import type { UserRole } from "@rim-genie/db/schema";
 
+import { ExportButton } from "@/components/dashboard/export-button";
+import { FilterSelect } from "@/components/dashboard/filter-select";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Pagination } from "@/components/ui/pagination";
 import { authClient } from "@/lib/auth-client";
 import { formatCents } from "@/lib/format-currency";
 import { hasRouteAccess } from "@/lib/route-permissions";
+import { useDebounce } from "@/lib/use-debounce";
 import { orpc } from "@/utils/orpc";
 
 type InvoiceStatus = "unpaid" | "partially_paid" | "paid";
-
-interface InvoiceRow {
-  id: string;
-  invoiceNumber: number;
-  total: number;
-  status: InvoiceStatus;
-  createdAt: Date;
-  paidAt: Date | string | null;
-  customerName: string;
-  customerEmail: string | null;
-}
-
-interface LatestInvoicesProps {
-  invoices: InvoiceRow[];
-  total: number;
-  page: number;
-  pageSize: number;
-  onPageChange: (page: number) => void;
-  onPageSizeChange: (size: number) => void;
-}
 
 const STATUS_STYLE: Record<InvoiceStatus, string> = {
   unpaid: "text-red-500",
@@ -43,47 +29,130 @@ const STATUS_STYLE: Record<InvoiceStatus, string> = {
 
 const STATUS_LABEL: Record<InvoiceStatus, string> = {
   unpaid: "Unpaid",
-  partially_paid: "Partial",
+  partially_paid: "Partially Paid",
   paid: "Paid",
 };
 
-export function LatestInvoices({
-  invoices,
-  total,
-  page,
-  pageSize,
-  onPageChange,
-  onPageSizeChange,
-}: LatestInvoicesProps) {
+const DATE_TYPES = { invoice: "Invoice Date", paid: "Paid Date" } as const;
+type DateType = keyof typeof DATE_TYPES;
+
+export const PAYMENT_STATUSES = {
+  all: "All payments",
+  paid: "Paid",
+  partially_paid: "Partially Paid",
+  unpaid: "Unpaid",
+} as const;
+export type PaymentStatusFilter = keyof typeof PAYMENT_STATUSES;
+
+export function LatestInvoices({ dateFrom, dateTo }: { dateFrom?: string; dateTo?: string }) {
   const { data: session } = authClient.useSession();
   const canOpenCashier = hasRouteAccess("/cashier", session?.user.role as UserRole | undefined);
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search.trim());
+  const [dateType, setDateType] = useState<DateType>("invoice");
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatusFilter>("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  const rangeKey = `${dateFrom ?? ""}|${dateTo ?? ""}`;
+  const [lastRangeKey, setLastRangeKey] = useState(rangeKey);
+  if (rangeKey !== lastRangeKey) {
+    setLastRangeKey(rangeKey);
+    setPage(1);
+  }
+
+  const filters = {
+    dateFrom,
+    dateTo,
+    dateType,
+    paymentStatus,
+    search: debouncedSearch || undefined,
+  };
+  const query = useQuery(
+    orpc.dashboard.latestInvoices.queryOptions({
+      input: { ...filters, page, pageSize },
+      placeholderData: keepPreviousData,
+    }),
+  );
+  const exportInvoices = useMutation(orpc.dashboard.latestInvoicesExport.mutationOptions());
   const sendReceipt = useMutation({
     ...orpc.cashier.invoices.sendReceipt.mutationOptions(),
     onSuccess: () => toast.success("Receipt sent successfully"),
     onError: (err: Error) => toast.error(`Failed to send: ${err.message}`),
   });
 
+  const invoices = query.data?.rows ?? [];
+  const total = query.data?.total ?? 0;
+  const resetPage =
+    <T,>(setter: (v: T) => void) =>
+    (v: T) => {
+      setter(v);
+      setPage(1);
+    };
+
   return (
     <div className="flex flex-col gap-3 overflow-hidden rounded-xl border border-card-line bg-white p-3 shadow-card">
       <div className="flex items-center justify-between">
         <p className="font-rubik text-sm leading-4.5 font-medium text-body">Latest Invoices</p>
-        {canOpenCashier && (
-          <Button
-            nativeButton={false}
-            variant="ghost"
-            render={<Link to="/cashier" />}
-            className="flex items-center gap-0.5 text-xs text-label"
-          >
-            View all
-            <ChevronRight />
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <ExportButton
+            isPending={exportInvoices.isPending}
+            disabled={total === 0}
+            onExport={() => exportInvoices.mutateAsync(filters)}
+          />
+          {canOpenCashier && (
+            <Button
+              nativeButton={false}
+              variant="ghost"
+              render={<Link to="/cashier" />}
+              className="flex items-center gap-0.5 text-xs text-label"
+            >
+              View all
+              <ChevronRight />
+            </Button>
+          )}
+        </div>
       </div>
 
-      {invoices.length === 0 ? (
-        <p className="py-4 text-center font-rubik text-xs text-label">
-          No invoices for this period
-        </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full sm:w-64">
+          <Input
+            value={search}
+            placeholder="Search customer or invoice #..."
+            leadingIcon={<Search className="size-4" />}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
+        <FilterSelect
+          label="Date type"
+          value={dateType}
+          options={DATE_TYPES}
+          onChange={resetPage(setDateType)}
+          className="w-36"
+        />
+        <FilterSelect
+          label="Payment status"
+          value={paymentStatus}
+          options={PAYMENT_STATUSES}
+          onChange={resetPage(setPaymentStatus)}
+          className="w-40"
+        />
+      </div>
+
+      {query.isLoading ? (
+        <div className="h-24 animate-pulse rounded-md bg-page" />
+      ) : invoices.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 py-4">
+          <p className="font-rubik text-xs text-label">No invoices match these filters</p>
+          {page > 1 && (
+            <Button variant="outline" onClick={() => setPage(1)}>
+              Back to first page
+            </Button>
+          )}
+        </div>
       ) : (
         <div className="flex w-full flex-col">
           <div className="flex w-full">
@@ -98,7 +167,7 @@ export function LatestInvoices({
             <div className="flex h-8 w-20 items-center border-t border-l border-field-line px-2 py-1.5">
               <span className="font-rubik text-xs leading-3.5 font-normal text-label">Total</span>
             </div>
-            <div className="flex h-8 w-16 items-center border-t border-l border-field-line px-2 py-1.5">
+            <div className="flex h-8 w-24 items-center border-t border-l border-field-line px-2 py-1.5">
               <span className="font-rubik text-xs leading-3.5 font-normal text-label">Status</span>
             </div>
             <div className="flex h-8 w-40 items-center border-t border-l border-field-line px-2 py-1.5">
@@ -148,7 +217,7 @@ export function LatestInvoices({
                   </span>
                 </div>
                 <div
-                  className={`border-t border-l ${borderBottom} flex h-8 w-16 items-center border-field-line px-2`}
+                  className={`border-t border-l ${borderBottom} flex h-8 w-24 items-center border-field-line px-2`}
                 >
                   <span className={`font-rubik text-xs leading-3.5 ${STATUS_STYLE[inv.status]}`}>
                     {STATUS_LABEL[inv.status]}
@@ -183,8 +252,8 @@ export function LatestInvoices({
             page={page}
             pageSize={pageSize}
             total={total}
-            onPageChange={onPageChange}
-            onPageSizeChange={onPageSizeChange}
+            onPageChange={setPage}
+            onPageSizeChange={resetPage(setPageSize)}
           />
         </div>
       )}
