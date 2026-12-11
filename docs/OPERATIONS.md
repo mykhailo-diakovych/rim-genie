@@ -4,12 +4,20 @@ How to configure, migrate, deploy, back up and troubleshoot Rim Genie. Items mar
 
 ## Environments
 
-| Environment | Web app                                         | Database                                                          | File storage                                                                   |
-| ----------- | ----------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Local       | `bun run dev`, http://localhost:3000            | Docker Postgres from `packages/db/docker-compose.yml` (port 5439) | Your own MinIO or none                                                         |
-| Production  | Vercel (to confirm: project name, team, domain) | Neon Postgres (to confirm: project, branch, region)               | Cloudflare R2 (per the comment in the env file; to confirm bucket and account) |
+| Environment | Web app                                                                         | Database                                                                 | File storage                                                                   |
+| ----------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| Local       | `bun run dev`, http://localhost:3000                                            | Docker Postgres from `packages/db/docker-compose.yml` (port 5439)        | Your own MinIO or none                                                         |
+| Production  | Vercel project `rim-genie-web` in the `RimGenie` team, https://app.rimgenie.com | Neon project `rimgenie`, branch `main`, database `neondb`, AWS us-east-1 | Cloudflare R2 (per the comment in the env file; to confirm bucket and account) |
 
-The repo has no `vercel.json` and no CI configuration. Vercel project settings (build command, environment variables, domains) therefore live only in the Vercel dashboard. There is no staging environment defined in the repo (to confirm whether one exists).
+### Accounts and where things live
+
+- **Code:** Azure DevOps, organization `oranecole`, project `RimGenie Online`, repository `RimGenie-Web`. `main` is what runs in production.
+- **Hosting:** Vercel team `RimGenie`, project `rim-genie-web` (framework TanStack Start, root directory `apps/web`). Build settings and environment variables live only in the Vercel dashboard; the repo has no `vercel.json`.
+- **Database:** Neon, installed as a Vercel integration in the `RimGenie` team and billed through Vercel (Launch plan). Open it from Vercel > Storage > `rimgenie` > Open in Neon. The integration manages `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and the `PG*` / `POSTGRES_*` variables on the project; do not edit them by hand, and do not use "Reset password" or "Rotate Neon Secrets" without redeploying straight after.
+- **Domain:** `rimgenie.com` DNS is on Cloudflare. `app` is a CNAME to the target shown in Vercel > project > Domains, with proxy status **DNS only**. Vercel issues and renews the SSL certificate (Let's Encrypt). If the Cloudflare proxy is ever turned on, the zone or a Configuration Rule must use SSL mode Full (strict), and `/.well-known/acme-challenge/*` must reach Vercel uncached, or certificate renewal fails.
+- **Redirect:** the old address `rim-genie-web.vercel.app` redirects (308) to `app.rimgenie.com` (Vercel > project > Domains).
+
+There is no staging environment.
 
 ## Environment variables
 
@@ -20,7 +28,7 @@ All variables are read from `apps/web/.env` locally (the single env file) and fr
 | `DATABASE_URL`         |    yes     |                                    | Postgres connection string. Also used by drizzle-kit and the seed scripts.                                                                                                                      |
 | `BETTER_AUTH_SECRET`   |    yes     |                                    | Secret for signing sessions and tokens. At least 32 characters.                                                                                                                                 |
 | `BETTER_AUTH_URL`      |    yes     |                                    | Public base URL of the app (for example `https://app.example.com`). Used by Better Auth and to build links in emails (staff invite `/set-pin`, approval requests `/modification-requests/...`). |
-| `CORS_ORIGIN`          |    yes     |                                    | Origin allowed by Better Auth (`trustedOrigins`). Normally the same as `BETTER_AUTH_URL`.                                                                                                       |
+| `CORS_ORIGIN`          |    yes     |                                    | Origin allowed by Better Auth (`trustedOrigins`). Normally the same as `BETTER_AUTH_URL`. Sign-in from any other domain fails with "Invalid origin".                                            |
 | `NODE_ENV`             |     no     | `development`                      | `development`, `production` or `test`.                                                                                                                                                          |
 | `RESEND_API_KEY`       |    yes     |                                    | Resend API key for all outgoing email.                                                                                                                                                          |
 | `EMAIL_FROM`           |     no     | `Rim Genie <noreply@rimgenie.com>` | Sender address. The domain must be verified in Resend.                                                                                                                                          |
@@ -38,6 +46,8 @@ Because the browser uploads directly to the bucket with presigned URLs, the buck
 
 No client-side (`VITE_*`) variables are used.
 
+In production `BETTER_AUTH_URL` and `CORS_ORIGIN` are both `https://app.rimgenie.com`. If the domain ever changes, update both, redeploy, and add the new domain in Vercel before switching DNS.
+
 ## Database migrations
 
 Schema lives in `packages/db/src/schema/*.ts`. Migrations are SQL files in `packages/db/src/migrations` with drizzle-kit's journal in `packages/db/src/migrations/meta`. The latest migrations are `0027_rim8_soft_delete.sql` (soft delete, admin approval type, job reversal columns) and `0028_rim8_approval_cancelled.sql`. Config: `packages/db/drizzle.config.ts`.
@@ -48,19 +58,21 @@ Workflow for a schema change:
 2. Generate a migration: `bun run db:generate`. Give it a readable name if you like (drizzle-kit `--name`), and review the generated SQL. Hand-written data fixes can be appended to the same file (see the `UPDATE` at the end of migration 0027).
 3. Apply locally: `bun run db:migrate`. Check the app.
 4. Commit the schema change, the SQL file and the updated `meta` files together.
-5. Production: take a backup first (see below), then run the migration against the production database:
+5. Production: take a backup first (see below), then run the migration against the production database. Get the connection string from Neon > Connect, branch `main`, with **Connection pooling off** (migrations need a direct connection). This form asks for the string without echoing it or saving it in shell history:
 
    ```bash
-   DATABASE_URL='<production connection string>' bun run db:migrate
+   read -rs "DBURL?Paste DB URL: " && echo && cd packages/db && DATABASE_URL="$DBURL" bunx drizzle-kit migrate; cd ../..; unset DBURL
    ```
 
-   drizzle-kit loads `apps/web/.env` through `dotenv`, which does not override a variable already set in the shell, so the inline `DATABASE_URL` wins. Double-check which database you are pointing at before pressing enter.
+   drizzle-kit loads `apps/web/.env` through `dotenv`, which does not override a variable already set in the shell, so the inline `DATABASE_URL` wins. Run drizzle-kit directly in `packages/db` as above rather than through `bun run db:migrate`, so the variable is not lost on the way through Turborepo. Double-check which database you are pointing at before pressing enter.
+
+6. Check the result in Neon > SQL Editor (branch `main`): `SELECT count(*) FROM drizzle.__drizzle_migrations;` should equal the number of entries in `meta/_journal.json`.
 
 Rules:
 
 - Never run `bun run db:push` against production. It applies the schema without a migration record and can drop columns or data. Use it only on throwaway local databases.
 - Deploy code and migrations in a compatible order. For additive changes (new columns or tables) run the migration before deploying the code that uses it.
-- Migrations are not run automatically on deploy (no step for it in the build). Running them is a manual step (to confirm that nobody added one in the Vercel build settings).
+- Migrations are not run automatically on deploy. Neither the build nor `vercel-pipeline.yml` has a migration step, so running them is a manual step.
 - Business records use soft delete (`deleted_at`), so normal app use does not lose data. A destructive migration is the main way to lose data, which is why the backup step matters.
 
 ## Building and deploying
@@ -78,7 +90,10 @@ Rules:
 4. Before saving, open **Variables** and add `VERCEL_TOKEN` (mark it secret), `VERCEL_PROJECT_ID` and `VERCEL_TEAM_ID`. Then **Run**.
 5. Vercel: project > Settings > Git, disconnect any other Git repository so that only the pipeline deploys.
 
+The Vercel token belongs to the person who created it. If that person leaves the `RimGenie` team, deploys start failing with an authorization error: create a new token from an account that stays on the team and replace `VERCEL_TOKEN` (Pipelines > `RimGenie-Web` > Edit > Variables).
+
 A new Azure DevOps organization may have no free Microsoft-hosted agents. If the run fails with a parallelism error, request the free grant at https://aka.ms/azpipelines-parallelism-request (it can take a few business days) or buy one Microsoft-hosted parallel job. Until then, deploy manually from a checkout of `main`: `bunx vercel link` (once, choose the team and project), then `bunx vercel deploy --prod`.
+
 - After changing environment variables in Vercel, redeploy for them to take effect.
 - Logs: server errors are written with `console.error` (oRPC errors, `[email]` and `[sms]` failures). On Vercel they appear in the project's runtime logs.
 
@@ -96,11 +111,13 @@ There is no scheduler or cron configuration in the repo. One maintenance script 
 - `bun run proofs:cleanup` (`packages/api/src/scripts/cleanup-proofs.ts`) finds proof files belonging to invoices picked up more than 90 days ago (`PROOF_RETENTION_DAYS` in `proof.service.ts`), deletes each file from the bucket and marks the `job_proof` row deleted. It exits with code 1 if any file could not be deleted; running it again retries them.
 - To preview without deleting, pass `--dry-run`, for example `bun run --cwd packages/api proofs:cleanup --dry-run`. The first line of output says "(dry run, nothing deleted)" when the flag reached the script.
 - The script reads `apps/web/.env`, so to run it against production either point that file at production or set `DATABASE_URL` and the `S3_*` variables in the shell.
-- To confirm: whether this is run on a schedule anywhere today. If not, run it monthly or set up a scheduled job (for example a GitHub Action or a cron on any machine with access to the database and bucket).
+- To confirm: whether this is run on a schedule anywhere today. If not, run it monthly or set up a scheduled job (for example a scheduled Azure Pipeline or a cron on any machine with access to the database and bucket).
 
 ## Backups and restore
 
-To confirm: what automatic backups the production Postgres provider keeps (Neon offers point-in-time restore within a plan-dependent history window) and who has access to restore.
+Neon keeps a point-in-time history of the database. On the current Launch plan the history window is 6 hours (Neon > project > Postgres > History retention), so it only covers very recent mistakes. Restore from Neon > Postgres database > Backup & Restore. Anyone with access to the `RimGenie` Vercel team can open the Neon console.
+
+Before any risky change, such as a production migration, create a branch in Neon > Branches > Create branch, parent `main`, "Branch data and schema", with an auto-delete of at least 7 days. It is an instant full copy that costs storage only for later changes. For longer-term copies, take a manual `pg_dump` as below.
 
 Manual logical backup with the PostgreSQL client tools (use a client version equal to or newer than the server):
 
