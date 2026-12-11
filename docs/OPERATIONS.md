@@ -67,7 +67,18 @@ Rules:
 
 - `bun run build` runs `vite build` in `apps/web`. In build mode the Nitro plugin is enabled (`apps/web/vite.config.ts`); Nitro is disabled in dev because its alpha dev server drops redirect `Location` headers.
 - Nitro chooses its output preset from the build environment. A local build produces a Node server in `apps/web/.output` (preset `node-server`), started with `node apps/web/.output/server/index.mjs`. On Vercel, Nitro produces Vercel's build output instead.
-- Deploying to Vercel is, as far as the repo shows, done through Vercel's Git integration (to confirm: which branch deploys to production, whether preview deployments are enabled, and the configured root directory, install and build commands).
+- The source of truth is the Azure DevOps repository `RimGenie-Web`. Vercel has no built-in Git integration for Azure Repos, so production deploys run from Azure Pipelines (`vercel-pipeline.yml` in the repo root). Every push to `main` builds and deploys to production on Vercel, using the build settings and environment variables configured in the Vercel project. Pull requests do not deploy.
+- Migrations are still a manual step. Apply them before merging code that depends on them (see [Database migrations](#database-migrations)).
+
+### One-time pipeline setup
+
+1. Azure DevOps: Organization settings > Extensions > Browse marketplace, install **Vercel Deployment Extension** (needs an organization admin).
+2. Vercel: Account Settings > Tokens, create a token with access to the team that owns the project. Copy the Project ID (project > Settings > General, starts with `prj_`) and the Team ID (team > Settings > General, starts with `team_`).
+3. Azure DevOps: Pipelines > New pipeline > Azure Repos Git > `RimGenie-Web` > Existing Azure Pipelines YAML file > `/vercel-pipeline.yml`.
+4. Before saving, open **Variables** and add `VERCEL_TOKEN` (mark it secret), `VERCEL_PROJECT_ID` and `VERCEL_TEAM_ID`. Then **Run**.
+5. Vercel: project > Settings > Git, disconnect any other Git repository so that only the pipeline deploys.
+
+A new Azure DevOps organization may have no free Microsoft-hosted agents. If the run fails with a parallelism error, request the free grant at https://aka.ms/azpipelines-parallelism-request (it can take a few business days) or buy one Microsoft-hosted parallel job. Until then, deploy manually from a checkout of `main`: `bunx vercel link` (once, choose the team and project), then `bunx vercel deploy --prod`.
 - After changing environment variables in Vercel, redeploy for them to take effect.
 - Logs: server errors are written with `console.error` (oRPC errors, `[email]` and `[sms]` failures). On Vercel they appear in the project's runtime logs.
 
