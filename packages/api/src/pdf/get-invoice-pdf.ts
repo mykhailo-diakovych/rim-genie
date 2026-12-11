@@ -45,6 +45,7 @@ export async function getInvoicePdf(
     total: invoiceRow.total,
     status: invoiceRow.status,
     notes: invoiceRow.notes,
+    customerReason: invoiceRow.quote?.customerReason ?? null,
     // The person who prepared the *quote*, so the customer sees the same name on
     // the invoice as on the quote it came from. The invoice's own createdBy is
     // whoever converted it to an invoice, which is a different question.

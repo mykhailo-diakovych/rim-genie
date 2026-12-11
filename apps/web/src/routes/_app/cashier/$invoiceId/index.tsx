@@ -352,6 +352,18 @@ function InvoiceDetailPage() {
           </div>
         </div>
 
+        {inv?.quote?.customerReason && (
+          <>
+            <div className="h-px bg-field-line" />
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 font-rubik">
+              <span className="text-xs text-label">Reason for visit:</span>
+              <span className="text-sm whitespace-pre-wrap text-body">
+                {inv.quote.customerReason}
+              </span>
+            </div>
+          </>
+        )}
+
         <div className="h-px bg-field-line" />
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
@@ -661,7 +673,7 @@ function InvoiceDetailPage() {
                 <DialogDescription>
                   Are you sure you want to delete this invoice?
                   <br />
-                  This action cannot be undone.
+                  It will be removed from all lists, but its record is kept.
                 </DialogDescription>
               </div>
             </div>

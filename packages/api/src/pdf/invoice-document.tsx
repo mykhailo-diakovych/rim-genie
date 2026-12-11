@@ -261,6 +261,7 @@ export type InvoiceData = {
   total: number;
   status: string;
   notes: string | null;
+  customerReason: string | null;
   preparedByName: string | null;
   items: Array<{
     id: string;
@@ -349,6 +350,16 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
             </View>
           )}
         </View>
+
+        {data.customerReason && (
+          <>
+            <View style={styles.divider} />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text style={styles.metaLabel}>Reason for visit:</Text>
+              <Text style={[styles.metaValue, { flex: 1 }]}>{data.customerReason}</Text>
+            </View>
+          </>
+        )}
 
         <View style={styles.divider} />
 
