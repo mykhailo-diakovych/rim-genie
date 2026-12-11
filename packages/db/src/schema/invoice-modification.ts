@@ -8,9 +8,17 @@ export const invoiceModificationStatusEnum = pgEnum("invoice_modification_status
   "pending",
   "approved",
   "rejected",
+  "cancelled",
 ]);
 
 export type InvoiceModificationStatus = (typeof invoiceModificationStatusEnum.enumValues)[number];
+
+export const invoiceApprovalTypeEnum = pgEnum("invoice_approval_type", [
+  "modification",
+  "send_to_technician",
+]);
+
+export type InvoiceApprovalType = (typeof invoiceApprovalTypeEnum.enumValues)[number];
 
 export const invoiceAuditEventTypeEnum = pgEnum("invoice_audit_event_type", [
   "modification_requested",
@@ -18,6 +26,10 @@ export const invoiceAuditEventTypeEnum = pgEnum("invoice_audit_event_type", [
   "modification_rejected",
   "refinalized",
   "sent_to_cashier",
+  "technician_approval_requested",
+  "technician_approval_approved",
+  "technician_approval_rejected",
+  "deleted",
 ]);
 
 export type InvoiceAuditEventType = (typeof invoiceAuditEventTypeEnum.enumValues)[number];
@@ -56,6 +68,7 @@ export const invoiceModificationRequest = pgTable(
     assignedAdminId: text("assigned_admin_id")
       .notNull()
       .references(() => user.id, { onDelete: "restrict" }),
+    type: invoiceApprovalTypeEnum("type").default("modification").notNull(),
     reason: text("reason"),
     status: invoiceModificationStatusEnum("status").default("pending").notNull(),
     resolvedById: text("resolved_by_id").references(() => user.id, { onDelete: "set null" }),
@@ -65,7 +78,7 @@ export const invoiceModificationRequest = pgTable(
   (table) => [
     index("invoice_modification_request_invoiceId_idx").on(table.invoiceId),
     uniqueIndex("invoice_modification_request_one_pending")
-      .on(table.invoiceId)
+      .on(table.invoiceId, table.type)
       .where(sql`${table.status} = 'pending'`),
   ],
 );

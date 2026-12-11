@@ -1,0 +1,1 @@
+ALTER TYPE "public"."invoice_modification_status" ADD VALUE 'cancelled';

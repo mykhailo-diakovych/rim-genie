@@ -39,6 +39,9 @@ export const job = pgTable(
     isMissing: boolean("is_missing").default(false).notNull(),
     specialNotes: text("special_notes"),
     proofVideoUrl: text("proof_video_url"),
+    reversedAt: timestamp("reversed_at"),
+    reversalReason: text("reversal_reason"),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -50,6 +53,7 @@ export const job = pgTable(
     index("job_invoiceId_idx").on(table.invoiceId),
     index("job_technicianId_idx").on(table.technicianId),
     index("job_status_idx").on(table.status),
+    index("job_deletedAt_idx").on(table.deletedAt),
   ],
 );
 

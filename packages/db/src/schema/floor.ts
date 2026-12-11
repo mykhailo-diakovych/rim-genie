@@ -113,6 +113,8 @@ export const quote = pgTable(
     finalizedAt: timestamp("finalized_at"),
     finalizedById: text("finalized_by_id").references(() => user.id, { onDelete: "restrict" }),
     sentToCashierAt: timestamp("sent_to_cashier_at"),
+    deletedAt: timestamp("deleted_at"),
+    deletedById: text("deleted_by_id").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -124,6 +126,7 @@ export const quote = pgTable(
     index("quote_createdById_idx").on(table.createdById),
     index("quote_status_idx").on(table.status),
     index("quote_locationId_idx").on(table.locationId),
+    index("quote_deletedAt_idx").on(table.deletedAt),
   ],
 );
 
