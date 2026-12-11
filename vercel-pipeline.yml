@@ -1,0 +1,21 @@
+# Azure Pipelines: production deploy to Vercel on every push to main.
+# Setup and required pipeline variables: docs/OPERATIONS.md#building-and-deploying
+
+trigger:
+  branches:
+    include:
+      - main
+
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: vercel-deployment-task@3
+    displayName: Deploy to Vercel (production)
+    inputs:
+      vercelProjectId: $(VERCEL_PROJECT_ID)
+      vercelTeamId: $(VERCEL_TEAM_ID)
+      vercelToken: $(VERCEL_TOKEN)
+      production: true
