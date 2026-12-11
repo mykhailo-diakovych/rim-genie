@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { eq, inArray, sql, sum } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, sum } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { lineTotalCents } from "@rim-genie/db/line-item";
@@ -17,6 +17,7 @@ import {
   InvoiceTotalBelowPaid,
   QuoteNotFinalized,
 } from "./errors";
+import { cancelPendingRequests } from "./invoice-modification.service";
 
 // The invoice (and with it anything the cashier and technicians see) only comes into being
 // here, when the floor explicitly sends a finalized quote
@@ -24,7 +25,7 @@ export function sendQuoteToCashier(quoteId: string, userId: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
       db.query.quote.findFirst({
-        where: eq(quote.id, quoteId),
+        where: and(eq(quote.id, quoteId), isNull(quote.deletedAt)),
         columns: { status: true },
         with: { invoice: { columns: { id: true } } },
       }),
@@ -71,7 +72,7 @@ function paidOnInvoice(invoiceId: string) {
     db
       .select({ paid: sum(payment.amount) })
       .from(payment)
-      .where(eq(payment.invoiceId, invoiceId)),
+      .where(and(eq(payment.invoiceId, invoiceId), isNull(payment.deletedAt))),
   ).pipe(Effect.map(([row]) => Number(row?.paid ?? 0)));
 }
 
@@ -81,12 +82,12 @@ export function assertQuoteTotalCoversPaid(quoteId: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
       db.query.quote.findFirst({
-        where: eq(quote.id, quoteId),
+        where: and(eq(quote.id, quoteId), isNull(quote.deletedAt)),
         columns: { total: true },
-        with: { invoice: { columns: { id: true, total: true, tax: true } } },
+        with: { invoice: { columns: { id: true, total: true, tax: true, deletedAt: true } } },
       }),
     );
-    if (!found?.invoice) return;
+    if (!found?.invoice || found.invoice.deletedAt) return;
 
     const paid = yield* paidOnInvoice(found.invoice.id);
     const total = found.total + found.invoice.tax;
@@ -103,10 +104,10 @@ export function assertQuoteItemRemovable(quoteItemId: string) {
     const linked = yield* Effect.tryPromise(() =>
       db.query.invoiceItem.findFirst({
         where: eq(invoiceItem.quoteItemId, quoteItemId),
-        with: { job: { columns: { status: true } } },
+        with: { job: { columns: { status: true, deletedAt: true } } },
       }),
     );
-    if (linked?.job && linked.job.status !== "pending") {
+    if (linked?.job && !linked.job.deletedAt && linked.job.status !== "pending") {
       return yield* Effect.fail(
         new InvoiceLinesHaveStartedJobs({
           invoiceId: linked.invoiceId,
@@ -329,9 +330,18 @@ export function syncInvoiceFromQuote(quoteId: string, userId: string) {
           await tx.insert(job).values(added.map((invoiceItemId) => ({ invoiceId, invoiceItemId })));
         }
 
+        // A deleted invoice is brought back when its quote is sent to the cashier again.
         const [inv] = await tx
           .update(invoice)
-          .set(totals)
+          .set({
+            ...totals,
+            ...(found.invoice!.deletedAt && {
+              deletedAt: null,
+              deletedById: null,
+              createdAt: new Date(),
+              createdById: userId,
+            }),
+          })
           .where(eq(invoice.id, invoiceId))
           .returning();
 
@@ -349,7 +359,9 @@ export function updateInvoice(
 ) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.invoice.findFirst({ where: eq(invoice.id, invoiceId) }),
+      db.query.invoice.findFirst({
+        where: and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)),
+      }),
     );
 
     if (!found) {
@@ -374,10 +386,12 @@ export function updateInvoice(
   });
 }
 
-export function deleteInvoice(invoiceId: string) {
+export function deleteInvoice(invoiceId: string, userId: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.invoice.findFirst({ where: eq(invoice.id, invoiceId) }),
+      db.query.invoice.findFirst({
+        where: and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)),
+      }),
     );
 
     if (!found) {
@@ -388,7 +402,7 @@ export function deleteInvoice(invoiceId: string) {
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(payment)
-        .where(eq(payment.invoiceId, invoiceId)),
+        .where(and(eq(payment.invoiceId, invoiceId), isNull(payment.deletedAt))),
     );
 
     if (paymentRow && paymentRow.count > 0) {
@@ -399,21 +413,35 @@ export function deleteInvoice(invoiceId: string) {
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(job)
-        .where(eq(job.invoiceId, invoiceId)),
+        .where(and(eq(job.invoiceId, invoiceId), isNull(job.deletedAt))),
     );
 
     if (jobRow && jobRow.count > 0) {
       return yield* Effect.fail(new InvoiceHasJobs({ invoiceId }));
     }
 
+    const [quoteRow] = yield* Effect.tryPromise(() =>
+      db.select({ status: quote.status }).from(quote).where(eq(quote.id, found.quoteId)),
+    );
+
     yield* Effect.tryPromise(() =>
       db.transaction(async (tx) => {
-        await tx.delete(invoiceItem).where(eq(invoiceItem.invoiceId, invoiceId));
-        await tx.delete(invoice).where(eq(invoice.id, invoiceId));
+        await tx
+          .update(invoice)
+          .set({ deletedAt: new Date(), deletedById: userId })
+          .where(eq(invoice.id, invoiceId));
+        await cancelPendingRequests(tx, [invoiceId]);
         await tx
           .update(quote)
           .set({ status: "pending", sentToCashierAt: null })
           .where(eq(quote.id, found.quoteId));
+        await tx.insert(invoiceAuditEvent).values({
+          invoiceId,
+          type: "deleted",
+          actorId: userId,
+          fromStatus: quoteRow?.status ?? SENT_TO_CASHIER_STATUS,
+          toStatus: "pending",
+        });
       }),
     );
 
@@ -426,14 +454,14 @@ export function recalcInvoiceStatus(invoiceId: string) {
     const [inv] = await db
       .select({ total: invoice.total })
       .from(invoice)
-      .where(eq(invoice.id, invoiceId));
+      .where(and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)));
 
     if (!inv) return;
 
     const [result] = await db
       .select({ paid: sum(payment.amount) })
       .from(payment)
-      .where(eq(payment.invoiceId, invoiceId));
+      .where(and(eq(payment.invoiceId, invoiceId), isNull(payment.deletedAt)));
 
     const paid = Number(result?.paid ?? 0);
     const status = paid >= inv.total ? "paid" : paid > 0 ? "partially_paid" : "unpaid";

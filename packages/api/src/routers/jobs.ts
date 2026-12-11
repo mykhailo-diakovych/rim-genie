@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "@rim-genie/db";
@@ -14,7 +14,7 @@ export const jobsRouter = {
     .input(z.object({ invoiceId: z.string() }))
     .handler(async ({ input }) => {
       const row = await db.query.invoice.findFirst({
-        where: eq(invoice.id, input.invoiceId),
+        where: and(eq(invoice.id, input.invoiceId), isNull(invoice.deletedAt)),
         columns: { id: true, invoiceNumber: true, status: true, createdAt: true },
         with: {
           customer: { columns: { id: true, name: true } },
@@ -23,6 +23,7 @@ export const jobsRouter = {
             with: { pickedUpBy: { columns: { id: true, name: true } } },
           },
           jobs: {
+            where: (j, { isNull }) => isNull(j.deletedAt),
             orderBy: (j, { asc }) => [asc(j.createdAt)],
             columns: {
               id: true,

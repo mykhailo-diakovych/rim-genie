@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { and, desc, eq, gte, ilike, inArray, lte, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
-import { customer, inventoryRecord, invoice, job } from "@rim-genie/db/schema";
+import { customer, inventoryRecord, invoice, job, payment } from "@rim-genie/db/schema";
 
 import { inventoryProcedure, requireRole } from "../index";
 import { missingJob, readyForPickupJob } from "../lib/classifications";
@@ -39,9 +39,12 @@ function searchFilter(search?: string) {
       .from(invoice)
       .innerJoin(customer, eq(invoice.customerId, customer.id))
       .where(
-        or(
-          ilike(customer.name, pattern),
-          invoiceNumber ? eq(invoice.invoiceNumber, Number(invoiceNumber)) : undefined,
+        and(
+          isNull(invoice.deletedAt),
+          or(
+            ilike(customer.name, pattern),
+            invoiceNumber ? eq(invoice.invoiceNumber, Number(invoiceNumber)) : undefined,
+          ),
         ),
       ),
   );
@@ -49,6 +52,7 @@ function searchFilter(search?: string) {
 
 function buildJobFilter({ dateFrom, dateTo, search }: z.infer<typeof jobFilterSchema>) {
   return and(
+    isNull(job.deletedAt),
     dateFrom ? gte(job.createdAt, new Date(dateFrom)) : undefined,
     dateTo ? lte(job.createdAt, new Date(dateTo)) : undefined,
     searchFilter(search),
@@ -64,8 +68,9 @@ const jobListWith = {
   invoice: {
     with: {
       customer: true,
-      payments: true,
+      payments: { where: (p: typeof payment._.columns) => isNull(p.deletedAt) },
       jobs: {
+        where: (j: typeof job._.columns) => isNull(j.deletedAt),
         columns: { id: true, status: true, isPickedUp: true },
         with: { invoiceItem: { columns: { sortOrder: true, description: true } } },
       },
@@ -87,7 +92,7 @@ export const inventoryRouter = {
               jobId: job.id,
             })
             .from(job)
-            .innerJoin(invoice, eq(job.invoiceId, invoice.id))
+            .innerJoin(invoice, and(eq(job.invoiceId, invoice.id), isNull(invoice.deletedAt)))
             .where(and(ne(invoice.status, "paid"), eq(job.isPickedUp, false), jobFilter));
 
           const jobIds = rows.map((r) => r.jobId);
@@ -145,7 +150,7 @@ export const inventoryRouter = {
           db
             .select({ count: sql<number>`count(*)::int` })
             .from(job)
-            .innerJoin(invoice, eq(job.invoiceId, invoice.id))
+            .innerJoin(invoice, and(eq(job.invoiceId, invoice.id), isNull(invoice.deletedAt)))
             .where(and(ne(invoice.status, "paid"), eq(job.isPickedUp, false), jobFilter)),
         ]);
 
@@ -193,7 +198,9 @@ export const inventoryRouter = {
         }),
       )
       .handler(async ({ input }) => {
-        const existing = await db.query.job.findFirst({ where: eq(job.id, input.jobId) });
+        const existing = await db.query.job.findFirst({
+          where: and(eq(job.id, input.jobId), isNull(job.deletedAt)),
+        });
         const tag = `[${input.noteType}]:`;
         const lines = (existing?.specialNotes ?? "").split("\n");
         const updatedLines = lines.map((line) =>
@@ -205,7 +212,7 @@ export const inventoryRouter = {
         await db
           .update(job)
           .set({ specialNotes: updatedLines.join("\n") })
-          .where(eq(job.id, input.jobId));
+          .where(and(eq(job.id, input.jobId), isNull(job.deletedAt)));
       }),
   },
 

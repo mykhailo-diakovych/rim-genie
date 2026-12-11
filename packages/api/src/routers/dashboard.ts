@@ -1,6 +1,18 @@
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
-import { and, asc, count, countDistinct, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 import type { AnyColumn, SQL } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
@@ -74,7 +86,8 @@ async function sparkline(
 async function earliestActivity(): Promise<Date> {
   const [row] = await db
     .select({ min: sql<string | null>`min(${invoice.createdAt})` })
-    .from(invoice);
+    .from(invoice)
+    .where(isNull(invoice.deletedAt));
   return row?.min ? new Date(row.min) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 }
 
@@ -103,13 +116,19 @@ function canListAttention(kind: AttentionKind, role: string | null | undefined):
 const unpaidInvoice = (locationId: string | null | undefined) =>
   and(eq(invoice.status, "unpaid"), sentToCashierInvoice(), invoiceAtLocation(locationId));
 
-const paymentAtLocation = (locationId: string | null | undefined) =>
-  locationId
-    ? inArray(
-        payment.invoiceId,
-        db.select({ id: invoice.id }).from(invoice).where(invoiceAtLocation(locationId)),
-      )
-    : undefined;
+const livePaymentAtLocation = (locationId: string | null | undefined) =>
+  and(
+    isNull(payment.deletedAt),
+    locationId
+      ? inArray(
+          payment.invoiceId,
+          db
+            .select({ id: invoice.id })
+            .from(invoice)
+            .where(and(isNull(invoice.deletedAt), invoiceAtLocation(locationId))),
+        )
+      : undefined,
+  );
 
 const outstandingInvoice = (locationId: string | null | undefined) =>
   and(
@@ -132,7 +151,7 @@ function attentionJobs(where: SQL | undefined, orderBy: SQL) {
       createdAt: job.createdAt,
     })
     .from(job)
-    .innerJoin(invoice, eq(job.invoiceId, invoice.id))
+    .innerJoin(invoice, and(eq(job.invoiceId, invoice.id), isNull(invoice.deletedAt)))
     .innerJoin(customer, eq(invoice.customerId, customer.id))
     .leftJoin(user, eq(job.technicianId, user.id))
     .where(where)
@@ -159,7 +178,7 @@ export const dashboardRouter = {
       db
         .select({ total: sql<number>`coalesce(sum(${payment.amount}), 0)::int` })
         .from(payment)
-        .where(and(paymentAtLocation(loc), within(payment.createdAt, r)))
+        .where(and(livePaymentAtLocation(loc), within(payment.createdAt, r)))
         .then((rows) => rows[0]?.total ?? 0);
 
     const outstanding = (r: Range) =>
@@ -169,7 +188,8 @@ export const dashboardRouter = {
         .where(and(outstandingInvoice(loc), within(invoice.createdAt, r)))
         .then((rows) => rows[0]?.count ?? 0);
 
-    const activeJob = () => inArray(job.status, ["accepted", "in_progress"]);
+    const activeJob = () =>
+      and(isNull(job.deletedAt), inArray(job.status, ["accepted", "in_progress"]));
     const active = (r: Range) =>
       db
         .select({ count: count() })
@@ -177,11 +197,12 @@ export const dashboardRouter = {
         .where(and(activeJob(), within(job.acceptedAt, r)))
         .then((rows) => rows[0]?.count ?? 0);
 
+    const overnightJob = () => and(isNull(job.deletedAt), eq(job.isOvernight, true));
     const overnight = (r: Range) =>
       db
         .select({ count: count() })
         .from(job)
-        .where(and(eq(job.isOvernight, true), within(job.completedAt, r)))
+        .where(and(overnightJob(), within(job.completedAt, r)))
         .then((rows) => rows[0]?.count ?? 0);
 
     const [
@@ -211,7 +232,7 @@ export const dashboardRouter = {
         fallbackStart,
         sql`SELECT coalesce(sum(${payment.amount}), 0) FROM ${payment}`,
         payment.createdAt,
-        paymentAtLocation(loc),
+        livePaymentAtLocation(loc),
       ),
       sparkline(
         range,
@@ -232,7 +253,7 @@ export const dashboardRouter = {
         fallbackStart,
         sql`SELECT count(*) FROM ${job}`,
         job.completedAt,
-        eq(job.isOvernight, true),
+        overnightJob(),
       ),
     ]);
 
@@ -288,7 +309,7 @@ export const dashboardRouter = {
             AND j.completed_at <= ${end.toISOString()}::timestamp
         )::text AS "completedToday"
       FROM ${user} u
-      LEFT JOIN ${job} j ON j.technician_id = u.id
+      LEFT JOIN ${job} j ON j.technician_id = u.id AND j.deleted_at IS NULL
       WHERE u.role = 'technician' ${locationCondition}
       GROUP BY u.id, u.name
       ORDER BY COUNT(*) FILTER (WHERE j.status IN ('accepted', 'in_progress')) DESC
@@ -420,9 +441,12 @@ export const dashboardRouter = {
               .from(invoice)
               .innerJoin(customer, eq(invoice.customerId, customer.id))
               .where(
-                inArray(
-                  invoice.id,
-                  db.select({ id: job.invoiceId }).from(job).where(readyForPickupJob()),
+                and(
+                  isNull(invoice.deletedAt),
+                  inArray(
+                    invoice.id,
+                    db.select({ id: job.invoiceId }).from(job).where(readyForPickupJob()),
+                  ),
                 ),
               )
               .orderBy(asc(invoice.createdAt)),

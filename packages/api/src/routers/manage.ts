@@ -14,6 +14,11 @@ import { and, asc, count, eq, ilike, sql, gte, lte, or, isNull } from "drizzle-o
 
 import { adminProcedure } from "../index";
 
+function orNotFound<T>(row: T | undefined): T {
+  if (!row) throw new ORPCError("NOT_FOUND", { message: "This record no longer exists" });
+  return row;
+}
+
 export const manageRouter = {
   locations: {
     list: adminProcedure.handler(async () => {
@@ -27,6 +32,7 @@ export const manageRouter = {
         })
         .from(location)
         .leftJoin(user, eq(user.locationId, location.id))
+        .where(isNull(location.deletedAt))
         .groupBy(location.id)
         .orderBy(asc(location.name));
     }),
@@ -42,8 +48,12 @@ export const manageRouter = {
       .input(z.object({ id: z.string(), name: z.string().min(1), address: z.string().min(1) }))
       .handler(async ({ input }) => {
         const { id, ...fields } = input;
-        const [row] = await db.update(location).set(fields).where(eq(location.id, id)).returning();
-        return row!;
+        const [row] = await db
+          .update(location)
+          .set(fields)
+          .where(and(eq(location.id, id), isNull(location.deletedAt)))
+          .returning();
+        return orNotFound(row);
       }),
 
     delete: adminProcedure.input(z.object({ id: z.string() })).handler(async ({ input }) => {
@@ -58,7 +68,10 @@ export const manageRouter = {
         });
       }
 
-      await db.delete(location).where(eq(location.id, input.id));
+      await db
+        .update(location)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(location.id, input.id), isNull(location.deletedAt)));
       return { success: true as const };
     }),
   },
@@ -78,6 +91,7 @@ export const manageRouter = {
         const offset = (page - 1) * pageSize;
 
         const where = and(
+          isNull(servicePrice.deletedAt),
           category ? eq(servicePrice.category, category) : undefined,
           search ? ilike(servicePrice.jobType, `%${search}%`) : undefined,
         );
@@ -114,6 +128,7 @@ export const manageRouter = {
           .from(servicePrice)
           .where(
             and(
+              isNull(servicePrice.deletedAt),
               eq(servicePrice.category, input.category),
               eq(servicePrice.jobType, input.jobType),
               input.vehicleType
@@ -160,13 +175,16 @@ export const manageRouter = {
         const [row] = await db
           .update(servicePrice)
           .set(fields)
-          .where(eq(servicePrice.id, id))
+          .where(and(eq(servicePrice.id, id), isNull(servicePrice.deletedAt)))
           .returning();
-        return row!;
+        return orNotFound(row);
       }),
 
     delete: adminProcedure.input(z.object({ id: z.string().min(1) })).handler(async ({ input }) => {
-      await db.delete(servicePrice).where(eq(servicePrice.id, input.id));
+      await db
+        .update(servicePrice)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(servicePrice.id, input.id), isNull(servicePrice.deletedAt)));
       return { success: true as const };
     }),
   },

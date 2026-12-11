@@ -1,5 +1,5 @@
 import type { RouterClient } from "@orpc/server";
-import { asc } from "drizzle-orm";
+import { asc, isNull } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { location } from "@rim-genie/db/schema";
@@ -34,6 +34,7 @@ export const appRouter = {
     return db
       .select({ id: location.id, name: location.name })
       .from(location)
+      .where(isNull(location.deletedAt))
       .orderBy(asc(location.name));
   }),
   cashier: cashierRouter,

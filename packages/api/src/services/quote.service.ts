@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { and, eq, sum, sql } from "drizzle-orm";
+import { and, eq, isNull, sum, sql } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { quoteDiscountCents } from "@rim-genie/db/discount";
@@ -11,7 +11,10 @@ import { runEffect } from "./run-effect";
 
 // Server-side half of the read-only rule: no role can change a quote once it is with the cashier.
 export async function assertQuoteEditable(quoteId: string): Promise<void> {
-  const [row] = await db.select({ status: quote.status }).from(quote).where(eq(quote.id, quoteId));
+  const [row] = await db
+    .select({ status: quote.status })
+    .from(quote)
+    .where(and(eq(quote.id, quoteId), isNull(quote.deletedAt)));
   if (!row) await runEffect(Effect.fail(new QuoteNotFound({ id: quoteId })));
   else if (!isQuoteEditable(row.status)) {
     await runEffect(Effect.fail(new QuoteNotEditable({ quoteId })));

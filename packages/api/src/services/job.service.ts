@@ -172,7 +172,7 @@ export function completeJob(jobId: string) {
 export function setDueDate(jobId: string, dueDate: Date, isOvernight: boolean) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -190,7 +190,7 @@ export function setDueDate(jobId: string, dueDate: Date, isOvernight: boolean) {
 export function addNote(jobId: string, note: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -244,14 +244,14 @@ export function markInvoicePickedUp({
         const [inv] = await tx
           .select({ total: invoice.total, customerId: invoice.customerId })
           .from(invoice)
-          .where(eq(invoice.id, invoiceId))
+          .where(and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)))
           .for("update");
         if (!inv) return { type: "notFound" } as const;
 
         const jobs = await tx
           .select({ id: job.id, status: job.status, isPickedUp: job.isPickedUp })
           .from(job)
-          .where(eq(job.invoiceId, invoiceId))
+          .where(and(eq(job.invoiceId, invoiceId), isNull(job.deletedAt)))
           .for("update");
 
         // Jobs already flagged as picked up predate per-invoice pickup; the rest go out together.
@@ -264,7 +264,7 @@ export function markInvoicePickedUp({
         const [paidRow] = await tx
           .select({ paid: sum(payment.amount) })
           .from(payment)
-          .where(eq(payment.invoiceId, invoiceId));
+          .where(and(eq(payment.invoiceId, invoiceId), isNull(payment.deletedAt)));
         const balance = inv.total - Number(paidRow?.paid ?? 0);
         if (balance > 0) return { type: "balance", balance } as const;
 
@@ -287,6 +287,7 @@ export function markInvoicePickedUp({
           .where(
             and(
               eq(job.invoiceId, invoiceId),
+              isNull(job.deletedAt),
               eq(job.isPickedUp, false),
               eq(job.status, "completed"),
             ),
@@ -343,7 +344,7 @@ export function markAsOvernight(jobId: string, note?: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
       db.query.job.findFirst({
-        where: eq(job.id, jobId),
+        where: and(eq(job.id, jobId), isNull(job.deletedAt)),
         with: { invoiceItem: true, invoice: { with: { customer: true } } },
       }),
     );
@@ -381,7 +382,7 @@ export function markAsOvernight(jobId: string, note?: string) {
 export function markAsMissing(jobId: string, note?: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -409,7 +410,7 @@ export function markAsMissing(jobId: string, note?: string) {
 export function reverseJob(jobId: string, reason: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -434,6 +435,8 @@ export function reverseJob(jobId: string, reason: string) {
           startedAt: null,
           completedAt: null,
           specialNotes: notes,
+          reversedAt: new Date(),
+          reversalReason: reason,
         })
         .where(eq(job.id, jobId))
         .returning(),

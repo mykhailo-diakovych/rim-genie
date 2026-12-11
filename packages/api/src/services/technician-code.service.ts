@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { and, eq, gt, lte } from "drizzle-orm";
+import { and, eq, gt, isNull, lte } from "drizzle-orm";
 import { verifyPassword } from "@rim-genie/auth/crypto";
 
 import { db } from "@rim-genie/db";
@@ -79,7 +79,10 @@ export function verifyTechnicianCode(userId: string, code: string) {
 export function verifyJobTechnicianCode(jobId: string, code: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId), columns: { technicianId: true } }),
+      db.query.job.findFirst({
+        where: and(eq(job.id, jobId), isNull(job.deletedAt)),
+        columns: { technicianId: true },
+      }),
     );
 
     if (!found) {

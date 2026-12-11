@@ -1,13 +1,13 @@
 import { Effect } from "effect";
 import { z } from "zod";
-import { and, eq, gte, ilike, lte, max, or, sql, sum } from "drizzle-orm";
+import { and, eq, gte, ilike, isNull, lte, max, or, sql, sum } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { SENT_TO_CASHIER_STATUS } from "@rim-genie/db/quote-status";
 import { customer, invoice, payment, quote } from "@rim-genie/db/schema";
 
-import { cashierProcedure } from "../index";
+import { adminProcedure, cashierProcedure } from "../index";
 import { invoiceAtLocation } from "../lib/classifications";
 import { lastPaymentAt } from "../lib/invoice-queries";
 import * as InvoiceService from "../services/invoice.service";
@@ -35,7 +35,11 @@ export const cashierRouter = {
         }),
       )
       .handler(async ({ input, context }) => {
-        const conditions: (SQL | undefined)[] = [eq(quote.status, SENT_TO_CASHIER_STATUS)];
+        const conditions: (SQL | undefined)[] = [
+          eq(quote.status, SENT_TO_CASHIER_STATUS),
+          isNull(invoice.deletedAt),
+          isNull(quote.deletedAt),
+        ];
         const locId = context.locationId;
 
         conditions.push(invoiceAtLocation(locId));
@@ -86,7 +90,7 @@ export const cashierRouter = {
           .from(invoice)
           .innerJoin(quote, eq(invoice.quoteId, quote.id))
           .innerJoin(customer, eq(invoice.customerId, customer.id))
-          .leftJoin(payment, eq(payment.invoiceId, invoice.id))
+          .leftJoin(payment, and(eq(payment.invoiceId, invoice.id), isNull(payment.deletedAt)))
           .where(where)
           .groupBy(invoice.id, customer.id)
           .orderBy(
@@ -115,16 +119,17 @@ export const cashierRouter = {
 
     get: cashierProcedure.input(z.object({ id: z.string() })).handler(async ({ input }) => {
       return db.query.invoice.findFirst({
-        where: eq(invoice.id, input.id),
+        where: and(eq(invoice.id, input.id), isNull(invoice.deletedAt)),
         with: {
           customer: true,
           createdBy: true,
           items: { orderBy: (i, { asc }) => [asc(i.sortOrder)] },
           payments: {
+            where: (p, { isNull }) => isNull(p.deletedAt),
             orderBy: (p, { desc }) => [desc(p.createdAt)],
             with: { receivedBy: true },
           },
-          jobs: true,
+          jobs: { where: (j, { isNull }) => isNull(j.deletedAt) },
           quote: {
             with: {
               items: {
@@ -151,9 +156,11 @@ export const cashierRouter = {
         return runEffect(InvoiceService.updateInvoice(id, fields));
       }),
 
-    delete: cashierProcedure.input(z.object({ id: z.string() })).handler(async ({ input }) => {
-      return runEffect(InvoiceService.deleteInvoice(input.id));
-    }),
+    delete: adminProcedure
+      .input(z.object({ id: z.string() }))
+      .handler(async ({ input, context }) => {
+        return runEffect(InvoiceService.deleteInvoice(input.id, context.session.user.id));
+      }),
 
     sendReceipt: cashierProcedure
       .input(z.object({ invoiceId: z.string() }))
@@ -162,11 +169,14 @@ export const cashierRouter = {
           Effect.gen(function* () {
             const inv = yield* Effect.tryPromise(() =>
               db.query.invoice.findFirst({
-                where: eq(invoice.id, input.invoiceId),
+                where: and(eq(invoice.id, input.invoiceId), isNull(invoice.deletedAt)),
                 with: {
                   customer: true,
                   items: { orderBy: (i, { asc }) => [asc(i.sortOrder)] },
-                  payments: { orderBy: (p, { desc }) => [desc(p.createdAt)] },
+                  payments: {
+                    where: (p, { isNull }) => isNull(p.deletedAt),
+                    orderBy: (p, { desc }) => [desc(p.createdAt)],
+                  },
                 },
               }),
             );
@@ -222,8 +232,11 @@ export const cashierRouter = {
           Effect.gen(function* () {
             const inv = yield* Effect.tryPromise(() =>
               db.query.invoice.findFirst({
-                where: eq(invoice.id, input.invoiceId),
-                with: { customer: true, payments: true },
+                where: and(eq(invoice.id, input.invoiceId), isNull(invoice.deletedAt)),
+                with: {
+                  customer: true,
+                  payments: { where: (p, { isNull }) => isNull(p.deletedAt) },
+                },
               }),
             );
 
@@ -290,7 +303,7 @@ export const cashierRouter = {
 
     list: cashierProcedure.input(z.object({ invoiceId: z.string() })).handler(async ({ input }) => {
       return db.query.payment.findMany({
-        where: eq(payment.invoiceId, input.invoiceId),
+        where: and(eq(payment.invoiceId, input.invoiceId), isNull(payment.deletedAt)),
         orderBy: (p, { desc }) => [desc(p.createdAt)],
         with: { receivedBy: true },
       });

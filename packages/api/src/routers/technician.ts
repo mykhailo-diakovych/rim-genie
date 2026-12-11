@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { z } from "zod";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { invoice, job, user } from "@rim-genie/db/schema";
@@ -26,7 +26,7 @@ function notifyCustomerInvoiceCompleted(invoiceId: string): Promise<string | nul
   const send = Effect.gen(function* () {
     const inv = yield* Effect.tryPromise(() =>
       db.query.invoice.findFirst({
-        where: eq(invoice.id, invoiceId),
+        where: and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)),
         with: {
           customer: true,
           quote: { columns: { quoteNumber: true } },
@@ -105,11 +105,11 @@ export const technicianRouter = {
       )
       .handler(async ({ input }) => {
         return db.query.job.findMany({
-          where: (j, { and, eq: eqOp }) => {
-            const conditions = [];
+          where: (j, { and, eq: eqOp, isNull: isNullOp }) => {
+            const conditions = [isNullOp(j.deletedAt)];
             if (input.status) conditions.push(eqOp(j.status, input.status));
             if (input.technicianId) conditions.push(eqOp(j.technicianId, input.technicianId));
-            return conditions.length > 0 ? and(...conditions) : undefined;
+            return and(...conditions);
           },
           orderBy: (j, { desc }) => [desc(j.createdAt)],
           with: {
@@ -124,7 +124,7 @@ export const technicianRouter = {
 
     get: jobBoardProcedure.input(z.object({ id: z.string() })).handler(async ({ input }) => {
       return db.query.job.findFirst({
-        where: eq(job.id, input.id),
+        where: and(eq(job.id, input.id), isNull(job.deletedAt)),
         with: {
           invoiceItem: true,
           invoice: {
@@ -187,7 +187,7 @@ export const technicianRouter = {
         // Fire-and-forget: notify admins about job completion
         try {
           const completedJob = await db.query.job.findFirst({
-            where: eq(job.id, input.jobId),
+            where: and(eq(job.id, input.jobId), isNull(job.deletedAt)),
             with: {
               invoiceItem: true,
               invoice: { with: { customer: true } },

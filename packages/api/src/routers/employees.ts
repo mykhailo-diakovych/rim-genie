@@ -16,7 +16,7 @@ import {
   user,
   verification,
 } from "@rim-genie/db/schema";
-import { desc, eq, and, ne, like, inArray } from "drizzle-orm";
+import { desc, eq, and, ne, like, inArray, isNull } from "drizzle-orm";
 
 import { adminProcedure, publicProcedure } from "../index";
 import * as EmailService from "../services/email.service";
@@ -143,6 +143,17 @@ async function resolveInvite(token: string) {
   return row.value.slice(INVITE_PREFIX.length);
 }
 
+async function assertActiveLocations(locationIds: string[]) {
+  const ids = [...new Set(locationIds)];
+  const rows = await db
+    .select({ id: location.id })
+    .from(location)
+    .where(and(inArray(location.id, ids), isNull(location.deletedAt)));
+  if (rows.length !== ids.length) {
+    throw new ORPCError("BAD_REQUEST", { message: "One or more locations no longer exist" });
+  }
+}
+
 async function setUserLocations(userId: string, locationIds: string[]) {
   await db.delete(userLocation).where(eq(userLocation.userId, userId));
   if (locationIds.length > 0) {
@@ -185,9 +196,12 @@ export const employeesRouter = {
       .from(userLocation)
       .innerJoin(location, eq(userLocation.locationId, location.id))
       .where(
-        inArray(
-          userLocation.userId,
-          users.map((u) => u.id),
+        and(
+          inArray(
+            userLocation.userId,
+            users.map((u) => u.id),
+          ),
+          isNull(location.deletedAt),
         ),
       );
 
@@ -215,6 +229,8 @@ export const employeesRouter = {
     if (existingUsername.length > 0) {
       throw new ORPCError("CONFLICT", { message: "A user with this Employee ID already exists" });
     }
+
+    await assertActiveLocations(input.locationIds);
 
     const email = input.email ?? makePlaceholderEmail(normalizedUsername);
 
@@ -286,6 +302,10 @@ export const employeesRouter = {
       .where(and(eq(user.username, normalizedUsername), ne(user.id, input.id)));
     if (existingUsername.length > 0) {
       throw new ORPCError("CONFLICT", { message: "A user with this Employee ID already exists" });
+    }
+
+    if (input.locationIds !== undefined) {
+      await assertActiveLocations(input.locationIds);
     }
 
     // Clearing the email swaps in a placeholder; adding one back replaces it.

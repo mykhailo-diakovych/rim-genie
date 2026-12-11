@@ -23,7 +23,7 @@ export interface InvoiceCardData {
 
 interface InvoiceCardProps {
   invoice: InvoiceCardData;
-  onDelete: () => void;
+  onDelete?: () => void;
 }
 
 function formatSignedCents(cents: number) {
@@ -103,17 +103,19 @@ export function InvoiceCard({ invoice, onDelete }: InvoiceCardProps) {
             Pay
           </Button>
         )}
-        <RowActionsMenu label="Invoice actions" className="size-9.5">
-          <RowActionsMenuItem destructive disabled={!canDelete} onClick={onDelete}>
-            <Trash2 />
-            <span className="flex flex-col">
-              Delete
-              {!canDelete && (
-                <span className="text-xs text-label">Only unpaid invoices can be deleted</span>
-              )}
-            </span>
-          </RowActionsMenuItem>
-        </RowActionsMenu>
+        {onDelete && (
+          <RowActionsMenu label="Invoice actions" className="size-9.5">
+            <RowActionsMenuItem destructive disabled={!canDelete} onClick={onDelete}>
+              <Trash2 />
+              <span className="flex flex-col">
+                Delete
+                {!canDelete && (
+                  <span className="text-xs text-label">Only unpaid invoices can be deleted</span>
+                )}
+              </span>
+            </RowActionsMenuItem>
+          </RowActionsMenu>
+        )}
       </div>
     </div>
   );
