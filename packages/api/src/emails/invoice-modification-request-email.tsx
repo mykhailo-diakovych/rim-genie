@@ -1,7 +1,10 @@
 import type { ReactElement } from "react";
+import type { InvoiceApprovalType } from "@rim-genie/db/schema";
+
 import { EmailLayout, Row, styles } from "./email-layout";
 
 export type InvoiceModificationRequestEmailProps = {
+  type: InvoiceApprovalType;
   adminName: string;
   invoiceNumber: number;
   customerName: string;
@@ -16,7 +19,24 @@ export function createInvoiceModificationRequestEmail(
   return <InvoiceModificationRequestEmail {...props} />;
 }
 
+const COPY: Record<
+  InvoiceApprovalType,
+  { action: (invoiceNumber: number) => string; title: string; reasonLabel: string }
+> = {
+  modification: {
+    action: (n) => `a modification to Invoice #${n}`,
+    title: "Request Invoice Modification",
+    reasonLabel: "Reason for Modification",
+  },
+  send_to_technician: {
+    action: (n) => `approval to send Invoice #${n} to the Technician`,
+    title: "Request Admin Approval",
+    reasonLabel: "Reason",
+  },
+};
+
 function InvoiceModificationRequestEmail({
+  type,
   adminName,
   invoiceNumber,
   customerName,
@@ -24,21 +44,21 @@ function InvoiceModificationRequestEmail({
   reason,
   requestUrl,
 }: InvoiceModificationRequestEmailProps): ReactElement {
+  const copy = COPY[type];
   return (
     <EmailLayout>
       <p style={styles.greeting}>Hi {adminName},</p>
       <p style={styles.subtitle}>
-        {cashierName} has requested a modification to Invoice #{invoiceNumber} and selected you to
-        review it.
+        {cashierName} has requested {copy.action(invoiceNumber)} and selected you to review it.
       </p>
 
       <div style={styles.card}>
-        <div style={styles.cardHeader}>Request Invoice Modification</div>
+        <div style={styles.cardHeader}>{copy.title}</div>
         <div style={styles.cardBody}>
           <Row label="Invoice #" value={<strong>{invoiceNumber}</strong>} />
           <Row label="Customer" value={customerName} />
           <Row label="Requested by" value={cashierName} />
-          <Row label="Reason for Modification" value={reason || "No reason provided"} noBorder />
+          <Row label={copy.reasonLabel} value={reason || "No reason provided"} noBorder />
         </div>
       </div>
 

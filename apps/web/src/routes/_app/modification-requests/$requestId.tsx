@@ -33,7 +33,25 @@ const STATUS_CONFIG: Record<string, { className: string; label: string }> = {
   pending: { className: "bg-amber-100 text-amber-700", label: "Pending" },
   approved: { className: "bg-emerald-100 text-emerald-700", label: "Approved" },
   rejected: { className: "bg-red-100 text-red-700", label: "Declined" },
+  cancelled: { className: "bg-page text-label", label: "Closed" },
 };
+
+const TYPE_COPY = {
+  modification: {
+    title: "Request Invoice Modification",
+    reasonLabel: "Reason for Modification",
+    approveLabel: "Approve Modification",
+    approved: "Modification approved. The invoice has been returned to the Floor queue.",
+    declined: "Modification request declined",
+  },
+  send_to_technician: {
+    title: "Request Admin Approval",
+    reasonLabel: "Reason",
+    approveLabel: "Approve Sending to Technician",
+    approved: "Approved. The invoice has been routed to the Technician Queue.",
+    declined: "Approval request declined",
+  },
+} as const;
 
 function InfoField({ label, value }: { label: string; value: string }) {
   return (
@@ -52,15 +70,13 @@ function ModificationRequestPage() {
     orpc.invoiceModification.get.queryOptions({ input: { id: requestId } }),
   );
 
+  const copy = TYPE_COPY[request?.type ?? "modification"];
+
   const respond = useMutation({
     ...orpc.invoiceModification.respond.mutationOptions(),
     onSuccess: async (_, { approve }) => {
       await queryClient.invalidateQueries();
-      toast.success(
-        approve
-          ? "Modification approved. The invoice has been returned to the Floor queue."
-          : "Modification request declined",
-      );
+      toast.success(approve ? copy.approved : copy.declined);
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -80,9 +96,7 @@ function ModificationRequestPage() {
           >
             <ArrowLeft />
           </Button>
-          <h1 className="font-rubik text-lg font-semibold text-body">
-            Request Invoice Modification
-          </h1>
+          <h1 className="font-rubik text-lg font-semibold text-body">{request && copy.title}</h1>
           {status && (
             <span
               className={`rounded-full px-2.5 py-0.5 font-rubik text-xs font-medium ${status.className}`}
@@ -102,7 +116,7 @@ function ModificationRequestPage() {
           ) : !request || !inv ? (
             <div className="flex min-h-96 flex-col items-center justify-center gap-3 p-5">
               <FilePenLine className="size-10 text-ghost" />
-              <p className="font-rubik text-sm text-label">Modification request not found.</p>
+              <p className="font-rubik text-sm text-label">Request not found.</p>
               <Button nativeButton={false} render={<Link to="/dashboard" />} variant="outline">
                 Back to Dashboard
               </Button>
@@ -136,7 +150,7 @@ function ModificationRequestPage() {
               </div>
 
               <div className="mt-4 rounded-md bg-page p-3">
-                <p className="font-rubik text-xs text-label">Reason for Modification</p>
+                <p className="font-rubik text-xs text-label">{copy.reasonLabel}</p>
                 <p className="mt-1 font-rubik text-sm whitespace-pre-wrap text-body">
                   {request.reason || "No reason provided"}
                 </p>
@@ -185,7 +199,7 @@ function ModificationRequestPage() {
 
               {request.canRespond ? (
                 <div className="flex flex-col gap-3">
-                  <p className="font-rubik text-sm font-medium text-body">Approve Modification</p>
+                  <p className="font-rubik text-sm font-medium text-body">{copy.approveLabel}</p>
                   <p className="font-rubik text-base text-body">Do you approve this request?</p>
                   <div className="flex gap-2">
                     <Button
@@ -214,11 +228,14 @@ function ModificationRequestPage() {
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                  <InfoField label="Decision" value={status?.label ?? request.status} />
                   <InfoField
-                    label="Decision"
-                    value={request.status === "approved" ? "Approved" : "Declined"}
+                    label="Resolved By"
+                    value={
+                      request.resolvedBy?.name ??
+                      (request.status === "cancelled" ? "Closed automatically" : "Unknown")
+                    }
                   />
-                  <InfoField label="Resolved By" value={request.resolvedBy?.name ?? "Unknown"} />
                   <InfoField label="Resolved On" value={formatDate(request.resolvedAt)} />
                 </div>
               )}

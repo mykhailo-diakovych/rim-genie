@@ -19,6 +19,42 @@ import { orpc } from "@/utils/orpc";
 
 const REASON_LIMIT = 500;
 
+type ApprovalType = "modification" | "send_to_technician";
+
+const COPY: Record<
+  ApprovalType,
+  {
+    title: string;
+    description: string;
+    info: string;
+    reasonLabel: string;
+    reasonPlaceholder: string;
+    success: string;
+    recorded: string;
+  }
+> = {
+  modification: {
+    title: "Request Invoice Modification",
+    description:
+      "Select an Admin to review and approve this request. Once approved, the invoice will be returned to the Floor queue for editing.",
+    info: "The selected Admin will receive an email with a link to this invoice. After approval, the invoice will be moved back to the Floor queue and can be edited by a Floor Manager.",
+    reasonLabel: "Reason for Modification (Optional)",
+    reasonPlaceholder: "Provide details about the changes needed to this invoice...",
+    success: "Modification request sent",
+    recorded: "Modification request recorded",
+  },
+  send_to_technician: {
+    title: "Request Admin Approval",
+    description:
+      "Select an Admin to review and approve this request. Once approved, the invoice will be routed to the Technician Queue for editing.",
+    info: "The selected Admin will receive an email with a link to the invoice for review and approval.",
+    reasonLabel: "Reason (Optional)",
+    reasonPlaceholder: "Why should this invoice go to the Technician before it is paid in full?",
+    success: "Approval request sent",
+    recorded: "Approval request recorded",
+  },
+};
+
 function initials(name: string) {
   return name
     .split(/\s+/)
@@ -43,9 +79,11 @@ export function RequestModificationDialog({
   open,
   onOpenChange,
   invoice,
+  type = "modification",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  type?: ApprovalType;
   invoice: {
     id: string;
     invoiceNumber: number;
@@ -55,6 +93,7 @@ export function RequestModificationDialog({
   };
 }) {
   const queryClient = useQueryClient();
+  const copy = COPY[type];
   const [adminId, setAdminId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [reason, setReason] = useState("");
@@ -79,11 +118,9 @@ export function RequestModificationDialog({
     onSuccess: async ({ emailError }) => {
       await queryClient.invalidateQueries({ queryKey: orpc.invoiceModification.key() });
       if (emailError) {
-        toast.warning(
-          `Modification request recorded, but the email could not be sent: ${emailError}`,
-        );
+        toast.warning(`${copy.recorded}, but the email could not be sent: ${emailError}`);
       } else {
-        toast.success("Modification request sent");
+        toast.success(copy.success);
       }
       reset();
       onOpenChange(false);
@@ -102,20 +139,13 @@ export function RequestModificationDialog({
       <DialogContent className="sm:max-w-xl">
         <div className="flex max-h-[85svh] flex-col gap-4 overflow-y-auto px-4 pt-4 pb-3">
           <div className="flex flex-col gap-1 pr-6">
-            <DialogTitle className="text-lg">Request Invoice Modification</DialogTitle>
-            <DialogDescription>
-              Select an Admin to review and approve this request. Once approved, the invoice will be
-              returned to the Floor queue for editing.
-            </DialogDescription>
+            <DialogTitle className="text-lg">{copy.title}</DialogTitle>
+            <DialogDescription>{copy.description}</DialogDescription>
           </div>
 
           <div className="flex items-start gap-3 rounded-md bg-blue/10 px-3 py-2">
             <Info className="mt-0.5 size-4 shrink-0 text-blue" />
-            <p className="font-rubik text-xs leading-4 text-blue">
-              The selected Admin will receive an email with a link to this invoice. After approval,
-              the invoice will be moved back to the Floor queue and can be edited by a Floor
-              Manager.
-            </p>
+            <p className="font-rubik text-xs leading-4 text-blue">{copy.info}</p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -202,14 +232,14 @@ export function RequestModificationDialog({
               htmlFor="modification-reason"
               className="font-rubik text-sm leading-4.5 text-body"
             >
-              Reason for Modification (Optional)
+              {copy.reasonLabel}
             </label>
             <textarea
               id="modification-reason"
               value={reason}
               maxLength={REASON_LIMIT}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Provide details about the changes needed to this invoice..."
+              placeholder={copy.reasonPlaceholder}
               className="h-20 w-full resize-none rounded-md border border-field-line bg-white p-2 font-rubik text-sm leading-4.5 text-body outline-none placeholder:text-ghost focus:border-blue"
             />
             <span className="self-end font-rubik text-xs text-label">
@@ -227,6 +257,7 @@ export function RequestModificationDialog({
                   invoiceId: invoice.id,
                   assignedAdminId: adminId,
                   reason: reason.trim() || undefined,
+                  type,
                 })
               }
             >

@@ -38,6 +38,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { authClient } from "@/lib/auth-client";
 import { validateInvoiceOrigin } from "@/lib/invoice-origin";
 import { orpc } from "@/utils/orpc";
 
@@ -76,7 +77,7 @@ function MoreDropdown({
   customerEmail?: string | null;
   customerPhone?: string | null;
   onPrint: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   isDeleting: boolean;
 }) {
   const sendReceipt = useMutation({
@@ -98,11 +99,15 @@ function MoreDropdown({
         <Send className="text-blue" />
         Send (Email/SMS)
       </RowActionsMenuItem>
-      <RowActionsMenuSeparator />
-      <RowActionsMenuItem destructive disabled={isDeleting} onClick={onDelete}>
-        <Trash2 />
-        Delete
-      </RowActionsMenuItem>
+      {onDelete && (
+        <>
+          <RowActionsMenuSeparator />
+          <RowActionsMenuItem destructive disabled={isDeleting} onClick={onDelete}>
+            <Trash2 />
+            Delete
+          </RowActionsMenuItem>
+        </>
+      )}
     </RowActionsMenu>
   );
 }
@@ -114,6 +119,9 @@ function InvoiceDetailPage() {
   const queryClient = useQueryClient();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showRequestModification, setShowRequestModification] = useState(false);
+  const [showRequestApproval, setShowRequestApproval] = useState(false);
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const isAdmin = session?.user?.role === "admin";
 
   const invoiceQuery = useQuery(
     orpc.cashier.invoices.get.queryOptions({ input: { id: invoiceId } }),
@@ -157,11 +165,17 @@ function InvoiceDetailPage() {
   const { data: pendingModification } = useQuery(
     orpc.invoiceModification.pendingForInvoice.queryOptions({ input: { invoiceId } }),
   );
+  const { data: pendingTechnicianApproval } = useQuery(
+    orpc.invoiceModification.pendingForInvoice.queryOptions({
+      input: { invoiceId, type: "send_to_technician" },
+    }),
+  );
   const inCashierQueue = inv?.quote?.status === SENT_TO_CASHIER_STATUS;
 
   const hasBalance = balance > 0;
   const hasPaymentReference = inv?.payments?.some((p) => p.reference) ?? false;
   const hasJobs = (inv?.jobs?.length ?? 0) > 0;
+  const needsTechnicianApproval = hasBalance && !hasJobs && !isAdmin;
 
   const jobStatusCounts = inv?.jobs?.reduce(
     (acc, j) => {
@@ -214,20 +228,31 @@ function InvoiceDetailPage() {
               Pay
             </Button>
           )}
-          <Button
-            variant="outline"
-            onClick={() => sendToTechnician.mutate({ invoiceId })}
-            disabled={sendToTechnician.isPending || hasJobs}
-          >
-            <Send />
-            {hasJobs ? "Sent to Technician" : "To Technician"}
-          </Button>
+          {needsTechnicianApproval ? (
+            <Button
+              variant="outline"
+              onClick={() => setShowRequestApproval(true)}
+              disabled={!inv || !inCashierQueue || !!pendingTechnicianApproval}
+            >
+              <Send />
+              Request Admin Approval
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              onClick={() => sendToTechnician.mutate({ invoiceId })}
+              disabled={!inv || sessionPending || sendToTechnician.isPending || hasJobs}
+            >
+              <Send />
+              {hasJobs ? "Sent to Technician" : "To Technician"}
+            </Button>
+          )}
           <MoreDropdown
             invoiceId={invoiceId}
             customerEmail={inv?.customer?.email}
             customerPhone={inv?.customer?.phone}
             onPrint={() => window.open(`/api/invoices/${invoiceId}/pdf`, "_blank")}
-            onDelete={() => setShowDeleteConfirm(true)}
+            onDelete={isAdmin ? () => setShowDeleteConfirm(true) : undefined}
             isDeleting={deleteInvoice.isPending}
           />
         </div>
@@ -240,6 +265,17 @@ function InvoiceDetailPage() {
             Awaiting {pendingModification.assignedAdmin?.name ?? "admin"} · requested by{" "}
             {pendingModification.requestedBy?.name ?? "cashier"} on{" "}
             {formatBusinessDate(pendingModification.createdAt)}
+          </span>
+        </div>
+      )}
+
+      {pendingTechnicianApproval && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-amber-100 px-3 py-2 font-rubik text-xs text-amber-700 print:hidden">
+          <span className="font-medium">Admin approval pending</span>
+          <span>
+            Awaiting {pendingTechnicianApproval.assignedAdmin?.name ?? "admin"} · requested by{" "}
+            {pendingTechnicianApproval.requestedBy?.name ?? "cashier"} on{" "}
+            {formatBusinessDate(pendingTechnicianApproval.createdAt)}
           </span>
         </div>
       )}
@@ -588,6 +624,21 @@ function InvoiceDetailPage() {
         <RequestModificationDialog
           open={showRequestModification}
           onOpenChange={setShowRequestModification}
+          invoice={{
+            id: inv.id,
+            invoiceNumber: inv.invoiceNumber,
+            customerName: inv.customer?.name ?? "",
+            total: inv.total,
+            paid: totalPaid,
+          }}
+        />
+      )}
+
+      {inv && (
+        <RequestModificationDialog
+          type="send_to_technician"
+          open={showRequestApproval}
+          onOpenChange={setShowRequestApproval}
           invoice={{
             id: inv.id,
             invoiceNumber: inv.invoiceNumber,

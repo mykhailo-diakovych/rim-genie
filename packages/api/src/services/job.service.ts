@@ -1,5 +1,5 @@
-import { Effect } from "effect";
-import { and, eq, ne, sql, sum } from "drizzle-orm";
+import { Cause, Effect } from "effect";
+import { and, eq, isNull, ne, sql, sum } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { invoice, job, jobPickup, payment } from "@rim-genie/db/schema";
@@ -16,14 +16,20 @@ import {
   InvoiceAlreadyPickedUp,
   InvoiceJobsNotReady,
   PickupSignatureRequired,
+  TechnicianApprovalRequired,
 } from "./errors";
+import {
+  cancelPendingRequests,
+  hasApprovedTechnicianRequest,
+  invoiceBalance,
+} from "./invoice-modification.service";
 import * as NotificationService from "./notification.service";
 
-export function sendToTechnician(invoiceId: string) {
+export function sendToTechnician(invoiceId: string, options: { bypassApproval: boolean }) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
       db.query.invoice.findFirst({
-        where: eq(invoice.id, invoiceId),
+        where: and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)),
         with: { items: true },
       }),
     );
@@ -36,25 +42,42 @@ export function sendToTechnician(invoiceId: string) {
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(job)
-        .where(eq(job.invoiceId, invoiceId)),
+        .where(and(eq(job.invoiceId, invoiceId), isNull(job.deletedAt))),
     );
 
     if (existing && existing.count > 0) {
       return yield* Effect.fail(new JobsAlreadyCreated({ invoiceId }));
     }
 
-    const jobs = yield* Effect.tryPromise(() =>
-      db
-        .insert(job)
-        .values(
-          found.items.map((item) => ({
-            invoiceId,
-            invoiceItemId: item.id,
-            status: "pending" as const,
-          })),
-        )
-        .returning(),
-    );
+    if (!options.bypassApproval && (yield* invoiceBalance(invoiceId)) > 0) {
+      if (!(yield* hasApprovedTechnicianRequest(invoiceId))) {
+        return yield* Effect.fail(new TechnicianApprovalRequired({ invoiceId }));
+      }
+    }
+
+    const jobs = yield* Effect.tryPromise({
+      try: () =>
+        db.transaction(async (tx) => {
+          const rows = await tx
+            .insert(job)
+            .values(
+              found.items.map((item) => ({
+                invoiceId,
+                invoiceItemId: item.id,
+                status: "pending" as const,
+              })),
+            )
+            .returning();
+          await cancelPendingRequests(tx, [invoiceId], "send_to_technician");
+          return rows;
+        }),
+      catch: (error) => {
+        const e = error as { constraint?: string; cause?: { constraint?: string } };
+        return (e?.cause?.constraint ?? e?.constraint) === "job_invoiceItemId_unique"
+          ? new JobsAlreadyCreated({ invoiceId })
+          : new Cause.UnknownException(error);
+      },
+    });
 
     return jobs;
   });

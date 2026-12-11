@@ -300,8 +300,12 @@ export const cashierRouter = {
   jobs: {
     sendToTechnician: cashierProcedure
       .input(z.object({ invoiceId: z.string() }))
-      .handler(async ({ input }) => {
-        return runEffect(JobService.sendToTechnician(input.invoiceId));
+      .handler(async ({ input, context }) => {
+        return runEffect(
+          JobService.sendToTechnician(input.invoiceId, {
+            bypassApproval: context.session.user.role === "admin",
+          }),
+        );
       }),
   },
 };
