@@ -18,9 +18,14 @@ import {
   powderCoatScopeEnum,
   spotPolishSizeEnum,
 } from "@rim-genie/db/schema";
-import { and, asc, count, eq, gte, ilike, lte, ne } from "drizzle-orm";
+import { and, asc, count, eq, gte, ilike, inArray, isNull, lte, ne, or } from "drizzle-orm";
 
 import { adminProcedure, protectedProcedure } from "../index";
+
+function orNotFound<T>(row: T | undefined): T {
+  if (!row) throw new ORPCError("NOT_FOUND", { message: "This record no longer exists" });
+  return row;
+}
 
 const jobTypeBodySchema = z.object({
   category: z.enum(serviceCategoryEnum.enumValues),
@@ -117,6 +122,7 @@ export const catalogRouter = {
         const offset = (page - 1) * pageSize;
 
         const where = and(
+          isNull(jobType.deletedAt),
           category ? eq(jobType.category, category) : undefined,
           section ? eq(jobType.section, section) : undefined,
           search ? ilike(jobType.label, `%${search}%`) : undefined,
@@ -144,7 +150,13 @@ export const catalogRouter = {
         const rows = await db
           .select()
           .from(jobType)
-          .where(and(eq(jobType.section, input.section), eq(jobType.isActive, true)))
+          .where(
+            and(
+              eq(jobType.section, input.section),
+              eq(jobType.isActive, true),
+              isNull(jobType.deletedAt),
+            ),
+          )
           .orderBy(asc(jobType.sortOrder), asc(jobType.label));
 
         const childrenByParent = new Map<string, typeof rows>();
@@ -164,7 +176,7 @@ export const catalogRouter = {
       const clash = await db
         .select({ id: jobType.id })
         .from(jobType)
-        .where(eq(jobType.key, input.key))
+        .where(and(eq(jobType.key, input.key), isNull(jobType.deletedAt)))
         .limit(1);
       if (clash.length > 0) {
         throw new ORPCError("CONFLICT", {
@@ -183,7 +195,7 @@ export const catalogRouter = {
         const clash = await db
           .select({ id: jobType.id })
           .from(jobType)
-          .where(and(eq(jobType.key, fields.key), ne(jobType.id, id)))
+          .where(and(eq(jobType.key, fields.key), ne(jobType.id, id), isNull(jobType.deletedAt)))
           .limit(1);
         if (clash.length > 0) {
           throw new ORPCError("CONFLICT", {
@@ -191,13 +203,39 @@ export const catalogRouter = {
               "Another job type with this name already exists. Please choose a different name.",
           });
         }
-        const [row] = await db.update(jobType).set(fields).where(eq(jobType.id, id)).returning();
-        return row!;
+        const [row] = await db
+          .update(jobType)
+          .set(fields)
+          .where(and(eq(jobType.id, id), isNull(jobType.deletedAt)))
+          .returning();
+        return orNotFound(row);
       }),
 
-    // Cascades to child sub-types and any exclusion rows via FK ON DELETE CASCADE.
     delete: adminProcedure.input(z.object({ id: z.string().min(1) })).handler(async ({ input }) => {
-      await db.delete(jobType).where(eq(jobType.id, input.id));
+      const deletedAt = new Date();
+      await db.transaction(async (tx) => {
+        const children = await tx
+          .select({ id: jobType.id })
+          .from(jobType)
+          .where(and(eq(jobType.parentId, input.id), isNull(jobType.deletedAt)));
+        const ids = [input.id, ...children.map((c) => c.id)];
+        await tx
+          .update(jobType)
+          .set({ deletedAt })
+          .where(and(inArray(jobType.id, ids), isNull(jobType.deletedAt)));
+        await tx
+          .update(jobTypeExclusion)
+          .set({ deletedAt })
+          .where(
+            and(
+              or(
+                inArray(jobTypeExclusion.jobTypeAId, ids),
+                inArray(jobTypeExclusion.jobTypeBId, ids),
+              ),
+              isNull(jobTypeExclusion.deletedAt),
+            ),
+          );
+      });
       return { success: true as const };
     }),
   },
@@ -205,7 +243,11 @@ export const catalogRouter = {
   // ─── Mutual exclusivity (R11) ─────────────────────────────────────────────
   exclusions: {
     list: protectedProcedure.handler(async () => {
-      return db.select().from(jobTypeExclusion).orderBy(asc(jobTypeExclusion.createdAt));
+      return db
+        .select()
+        .from(jobTypeExclusion)
+        .where(isNull(jobTypeExclusion.deletedAt))
+        .orderBy(asc(jobTypeExclusion.createdAt));
     }),
 
     create: adminProcedure
@@ -230,6 +272,7 @@ export const catalogRouter = {
             and(
               eq(jobTypeExclusion.jobTypeAId, jobTypeAId!),
               eq(jobTypeExclusion.jobTypeBId, jobTypeBId!),
+              isNull(jobTypeExclusion.deletedAt),
             ),
           )
           .limit(1);
@@ -246,7 +289,10 @@ export const catalogRouter = {
       }),
 
     delete: adminProcedure.input(z.object({ id: z.string().min(1) })).handler(async ({ input }) => {
-      await db.delete(jobTypeExclusion).where(eq(jobTypeExclusion.id, input.id));
+      await db
+        .update(jobTypeExclusion)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(jobTypeExclusion.id, input.id), isNull(jobTypeExclusion.deletedAt)));
       return { success: true as const };
     }),
   },
@@ -263,7 +309,12 @@ export const catalogRouter = {
         return db
           .select()
           .from(vehicleSize)
-          .where(input.includeInactive ? undefined : eq(vehicleSize.isActive, true))
+          .where(
+            and(
+              isNull(vehicleSize.deletedAt),
+              input.includeInactive ? undefined : eq(vehicleSize.isActive, true),
+            ),
+          )
           .orderBy(asc(vehicleSize.sortOrder), asc(vehicleSize.name));
       }),
 
@@ -279,13 +330,25 @@ export const catalogRouter = {
         const [row] = await db
           .update(vehicleSize)
           .set(fields)
-          .where(eq(vehicleSize.id, id))
+          .where(and(eq(vehicleSize.id, id), isNull(vehicleSize.deletedAt)))
           .returning();
-        return row!;
+        return orNotFound(row);
       }),
 
     delete: adminProcedure.input(z.object({ id: z.string().min(1) })).handler(async ({ input }) => {
-      await db.delete(vehicleSize).where(eq(vehicleSize.id, input.id));
+      const deletedAt = new Date();
+      await db.transaction(async (tx) => {
+        await tx
+          .update(vehicleSize)
+          .set({ deletedAt })
+          .where(and(eq(vehicleSize.id, input.id), isNull(vehicleSize.deletedAt)));
+        await tx
+          .update(brakeServicePrice)
+          .set({ deletedAt })
+          .where(
+            and(eq(brakeServicePrice.vehicleSizeId, input.id), isNull(brakeServicePrice.deletedAt)),
+          );
+      });
       return { success: true as const };
     }),
   },
@@ -302,7 +365,12 @@ export const catalogRouter = {
         return db
           .select()
           .from(powderCoatColor)
-          .where(input.includeInactive ? undefined : eq(powderCoatColor.isActive, true))
+          .where(
+            and(
+              isNull(powderCoatColor.deletedAt),
+              input.includeInactive ? undefined : eq(powderCoatColor.isActive, true),
+            ),
+          )
           .orderBy(asc(powderCoatColor.sortOrder), asc(powderCoatColor.name));
       }),
 
@@ -318,13 +386,16 @@ export const catalogRouter = {
         const [row] = await db
           .update(powderCoatColor)
           .set(fields)
-          .where(eq(powderCoatColor.id, id))
+          .where(and(eq(powderCoatColor.id, id), isNull(powderCoatColor.deletedAt)))
           .returning();
-        return row!;
+        return orNotFound(row);
       }),
 
     delete: adminProcedure.input(z.object({ id: z.string().min(1) })).handler(async ({ input }) => {
-      await db.delete(powderCoatColor).where(eq(powderCoatColor.id, input.id));
+      await db
+        .update(powderCoatColor)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(powderCoatColor.id, input.id), isNull(powderCoatColor.deletedAt)));
       return { success: true as const };
     }),
   },
@@ -343,6 +414,7 @@ export const catalogRouter = {
         })
         .from(brakeServicePrice)
         .leftJoin(vehicleSize, eq(brakeServicePrice.vehicleSizeId, vehicleSize.id))
+        .where(isNull(brakeServicePrice.deletedAt))
         .orderBy(
           asc(vehicleSize.sortOrder),
           asc(brakeServicePrice.unit),
@@ -361,7 +433,13 @@ export const catalogRouter = {
           })
           .from(brakeServicePrice)
           .leftJoin(vehicleSize, eq(brakeServicePrice.vehicleSizeId, vehicleSize.id))
-          .where(eq(vehicleSize.name, input.vehicleSizeName));
+          .where(
+            and(
+              eq(vehicleSize.name, input.vehicleSizeName),
+              isNull(vehicleSize.deletedAt),
+              isNull(brakeServicePrice.deletedAt),
+            ),
+          );
       }),
 
     create: adminProcedure.input(brakePriceBodySchema).handler(async ({ input }) => {
@@ -373,6 +451,7 @@ export const catalogRouter = {
             eq(brakeServicePrice.vehicleSizeId, input.vehicleSizeId),
             eq(brakeServicePrice.unit, input.unit),
             eq(brakeServicePrice.removalIncluded, input.removalIncluded),
+            isNull(brakeServicePrice.deletedAt),
           ),
         )
         .limit(1);
@@ -393,13 +472,16 @@ export const catalogRouter = {
         const [row] = await db
           .update(brakeServicePrice)
           .set(fields)
-          .where(eq(brakeServicePrice.id, id))
+          .where(and(eq(brakeServicePrice.id, id), isNull(brakeServicePrice.deletedAt)))
           .returning();
-        return row!;
+        return orNotFound(row);
       }),
 
     delete: adminProcedure.input(z.object({ id: z.string().min(1) })).handler(async ({ input }) => {
-      await db.delete(brakeServicePrice).where(eq(brakeServicePrice.id, input.id));
+      await db
+        .update(brakeServicePrice)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(brakeServicePrice.id, input.id), isNull(brakeServicePrice.deletedAt)));
       return { success: true as const };
     }),
 
@@ -421,6 +503,7 @@ export const catalogRouter = {
               eq(brakeServicePrice.vehicleSizeId, input.vehicleSizeId),
               eq(brakeServicePrice.unit, input.unit),
               eq(brakeServicePrice.removalIncluded, input.removalIncluded),
+              isNull(brakeServicePrice.deletedAt),
             ),
           )
           .limit(1);
@@ -435,6 +518,7 @@ export const catalogRouter = {
       return db
         .select()
         .from(powderCoatPrice)
+        .where(isNull(powderCoatPrice.deletedAt))
         .orderBy(
           asc(powderCoatPrice.minSize),
           asc(powderCoatPrice.scope),
@@ -455,6 +539,7 @@ export const catalogRouter = {
             eq(powderCoatPrice.maxSize, input.maxSize),
             eq(powderCoatPrice.scope, input.scope),
             eq(powderCoatPrice.colorCount, input.colorCount),
+            isNull(powderCoatPrice.deletedAt),
           ),
         )
         .limit(1);
@@ -477,13 +562,16 @@ export const catalogRouter = {
         const [row] = await db
           .update(powderCoatPrice)
           .set(fields)
-          .where(eq(powderCoatPrice.id, id))
+          .where(and(eq(powderCoatPrice.id, id), isNull(powderCoatPrice.deletedAt)))
           .returning();
-        return row!;
+        return orNotFound(row);
       }),
 
     delete: adminProcedure.input(z.object({ id: z.string().min(1) })).handler(async ({ input }) => {
-      await db.delete(powderCoatPrice).where(eq(powderCoatPrice.id, input.id));
+      await db
+        .update(powderCoatPrice)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(powderCoatPrice.id, input.id), isNull(powderCoatPrice.deletedAt)));
       return { success: true as const };
     }),
 
@@ -505,6 +593,7 @@ export const catalogRouter = {
               gte(powderCoatPrice.maxSize, input.size),
               eq(powderCoatPrice.scope, input.scope),
               eq(powderCoatPrice.colorCount, input.colorCount),
+              isNull(powderCoatPrice.deletedAt),
             ),
           )
           .limit(1);
@@ -515,6 +604,7 @@ export const catalogRouter = {
       return db
         .selectDistinct({ minSize: powderCoatPrice.minSize, maxSize: powderCoatPrice.maxSize })
         .from(powderCoatPrice)
+        .where(isNull(powderCoatPrice.deletedAt))
         .orderBy(asc(powderCoatPrice.minSize));
     }),
   },
@@ -525,6 +615,7 @@ export const catalogRouter = {
       return db
         .select()
         .from(spotPolishPrice)
+        .where(isNull(spotPolishPrice.deletedAt))
         .orderBy(asc(spotPolishPrice.jobTypeKey), asc(spotPolishPrice.sizeBucket));
     }),
 
@@ -536,6 +627,7 @@ export const catalogRouter = {
           and(
             eq(spotPolishPrice.jobTypeKey, input.jobTypeKey),
             eq(spotPolishPrice.sizeBucket, input.sizeBucket),
+            isNull(spotPolishPrice.deletedAt),
           ),
         )
         .limit(1);
@@ -555,13 +647,16 @@ export const catalogRouter = {
         const [row] = await db
           .update(spotPolishPrice)
           .set(fields)
-          .where(eq(spotPolishPrice.id, id))
+          .where(and(eq(spotPolishPrice.id, id), isNull(spotPolishPrice.deletedAt)))
           .returning();
-        return row!;
+        return orNotFound(row);
       }),
 
     delete: adminProcedure.input(z.object({ id: z.string().min(1) })).handler(async ({ input }) => {
-      await db.delete(spotPolishPrice).where(eq(spotPolishPrice.id, input.id));
+      await db
+        .update(spotPolishPrice)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(spotPolishPrice.id, input.id), isNull(spotPolishPrice.deletedAt)));
       return { success: true as const };
     }),
 
@@ -581,6 +676,7 @@ export const catalogRouter = {
             and(
               eq(spotPolishPrice.jobTypeKey, input.jobTypeKey),
               eq(spotPolishPrice.sizeBucket, input.sizeBucket),
+              isNull(spotPolishPrice.deletedAt),
             ),
           )
           .limit(1);
@@ -594,7 +690,7 @@ export const catalogRouter = {
       const rows = await db
         .selectDistinct({ key: servicePrice.jobType })
         .from(servicePrice)
-        .where(eq(servicePrice.category, "welding"))
+        .where(and(eq(servicePrice.category, "welding"), isNull(servicePrice.deletedAt)))
         .orderBy(asc(servicePrice.jobType));
       return rows.map((r) => ({
         key: r.key,

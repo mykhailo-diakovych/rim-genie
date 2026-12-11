@@ -18,6 +18,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
 import { Select, SelectOption, SelectPopup, SelectTrigger } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { authClient } from "@/lib/auth-client";
 import { usePersistedState } from "@/lib/use-persisted-state";
 import { cn } from "@/lib/utils";
 import { orpc } from "@/utils/orpc";
@@ -143,6 +144,8 @@ function CashierPage() {
   };
 
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const { data: session } = authClient.useSession();
+  const isAdmin = session?.user?.role === "admin";
 
   const deleteInvoice = useMutation({
     ...orpc.cashier.invoices.delete.mutationOptions(),
@@ -204,7 +207,7 @@ function CashierPage() {
                     <InvoiceCard
                       key={invoice.id}
                       invoice={invoice}
-                      onDelete={() => setDeleteConfirm(invoice.id)}
+                      onDelete={isAdmin ? () => setDeleteConfirm(invoice.id) : undefined}
                     />
                   ))}
                   {invoices.length === 0 && (
@@ -238,7 +241,7 @@ function CashierPage() {
           <>
             Are you sure you want to delete this invoice?
             <br />
-            This action cannot be undone.
+            It will be removed from all lists, but its record is kept.
           </>
         }
         confirmLabel="Delete"

@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { eq, sum } from "drizzle-orm";
+import { and, eq, isNull, sum } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { SENT_TO_CASHIER_STATUS } from "@rim-genie/db/quote-status";
@@ -19,7 +19,7 @@ export function recordPayment(
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
       db.query.invoice.findFirst({
-        where: eq(invoice.id, invoiceId),
+        where: and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)),
         with: { quote: { columns: { status: true } } },
       }),
     );
@@ -37,7 +37,7 @@ export function recordPayment(
       db
         .select({ paid: sum(payment.amount) })
         .from(payment)
-        .where(eq(payment.invoiceId, invoiceId)),
+        .where(and(eq(payment.invoiceId, invoiceId), isNull(payment.deletedAt))),
     );
 
     const totalPaid = Number(result?.paid ?? 0);

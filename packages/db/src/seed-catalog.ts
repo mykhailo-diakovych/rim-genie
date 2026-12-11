@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { and, inArray, isNull } from "drizzle-orm";
+import { and, inArray, isNull, sql } from "drizzle-orm";
 
 import { db } from "./index";
 import {
@@ -83,7 +83,13 @@ async function ensureExclusions() {
     const rows = await db
       .select({ id: jobType.id, key: jobType.key })
       .from(jobType)
-      .where(and(inArray(jobType.key, [keyA, keyB]), isNull(jobType.parentId)));
+      .where(
+        and(
+          inArray(jobType.key, [keyA, keyB]),
+          isNull(jobType.parentId),
+          isNull(jobType.deletedAt),
+        ),
+      );
     const idByKey = new Map(rows.map((r) => [r.key, r.id]));
     const a = idByKey.get(keyA);
     const b = idByKey.get(keyB);
@@ -98,6 +104,7 @@ async function ensureExclusions() {
       .values({ jobTypeAId: jobTypeAId!, jobTypeBId: jobTypeBId! })
       .onConflictDoNothing({
         target: [jobTypeExclusion.jobTypeAId, jobTypeExclusion.jobTypeBId],
+        where: sql`deleted_at is null`,
       });
   }
 }

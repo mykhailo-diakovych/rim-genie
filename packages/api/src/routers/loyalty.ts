@@ -64,7 +64,9 @@ export const loyaltyRouter = {
           totalSpent: sql<number>`coalesce(sum(${invoice.total}), 0)::int`,
         })
         .from(invoice)
-        .where(sql`${invoice.customerId} = ${input.customerId} AND ${invoice.status} = 'paid'`);
+        .where(
+          sql`${invoice.customerId} = ${input.customerId} AND ${invoice.status} = 'paid' AND ${invoice.deletedAt} IS NULL`,
+        );
 
       const paidInvoiceCount = stats?.paidInvoiceCount ?? 0;
       const totalSpent = stats?.totalSpent ?? 0;

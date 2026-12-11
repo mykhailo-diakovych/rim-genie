@@ -35,6 +35,7 @@ export interface PriceMatch {
 export async function lookupPrice(params: PriceLookupParams): Promise<PriceMatch | null> {
   const { size } = params;
   const conditions = [
+    isNull(servicePrice.deletedAt),
     eq(servicePrice.category, params.category),
     eq(servicePrice.jobType, params.jobType),
     params.vehicleType
@@ -140,6 +141,8 @@ export async function lookupBrakePrice(params: {
         eq(vehicleSize.name, params.vehicleSizeName),
         eq(brakeServicePrice.unit, params.unit),
         eq(brakeServicePrice.removalIncluded, params.removalIncluded),
+        isNull(vehicleSize.deletedAt),
+        isNull(brakeServicePrice.deletedAt),
       ),
     )
     .limit(1);
@@ -160,6 +163,7 @@ export async function lookupPowderPrice(params: {
         gte(powderCoatPrice.maxSize, params.size),
         eq(powderCoatPrice.scope, params.scope),
         eq(powderCoatPrice.colorCount, params.colorCount),
+        isNull(powderCoatPrice.deletedAt),
       ),
     )
     .limit(1);
@@ -177,6 +181,7 @@ export async function lookupSpotPrice(params: {
       and(
         eq(spotPolishPrice.jobTypeKey, params.jobTypeKey),
         eq(spotPolishPrice.sizeBucket, params.sizeBucket),
+        isNull(spotPolishPrice.deletedAt),
       ),
     )
     .limit(1);

@@ -48,6 +48,7 @@ import {
   QuoteNotFound,
   UnknownJobType,
 } from "../services/errors";
+import { cancelPendingRequests } from "../services/invoice-modification.service";
 import { runEffect } from "../services/run-effect";
 import {
   computeItemPrice,
@@ -82,7 +83,8 @@ async function assertActiveJobTypes(keys: string[]) {
       and(
         inArray(jobType.key, keys),
         eq(jobType.isActive, true),
-        or(isNull(jobType.parentId), eq(parent.isActive, true)),
+        isNull(jobType.deletedAt),
+        or(isNull(jobType.parentId), and(eq(parent.isActive, true), isNull(parent.deletedAt))),
       ),
     );
   const active = new Set(rows.map((r) => r.key));
@@ -100,7 +102,7 @@ async function priceItemOrFail(params: ItemPriceParams): Promise<number> {
   const rows = await db
     .select({ key: jobType.key, label: jobType.label })
     .from(jobType)
-    .where(inArray(jobType.key, unpriced));
+    .where(and(inArray(jobType.key, unpriced), isNull(jobType.deletedAt)));
   const labelByKey = new Map(rows.map((r) => [r.key, r.label]));
   const labels = [...new Set(unpriced.map((k) => labelByKey.get(k) ?? k))].join(", ");
   const sized = params.itemType === "rim" || params.itemType === "powder-coating";
@@ -123,6 +125,12 @@ const PRICING_INPUT_FIELDS = [
   "tireSize",
   "quantity",
 ] as const;
+
+function withoutDeletedInvoice<T extends { invoice: { deletedAt: Date | null } | null }>(
+  quotes: T[],
+): T[] {
+  return quotes.map((q) => (q.invoice?.deletedAt ? { ...q, invoice: null } : q));
+}
 
 const jobTypeEntrySchema = z.object({
   // Dynamic job-type key (from the catalog `job_type` table). Kept as a free
@@ -239,11 +247,11 @@ export const floorRouter = {
             discount: customer.discount,
             quotesCount: sql<number>`count(distinct ${quote.id})::int`,
             jobsCount: sql<number>`count(${quoteItem.id})::int`,
-            paidInvoiceCount: sql<number>`(select count(*) from ${invoice} where ${invoice.customerId} = ${customer.id} and ${invoice.status} = 'paid')::int`,
-            totalSpent: sql<number>`(select coalesce(sum(${invoice.total}), 0) from ${invoice} where ${invoice.customerId} = ${customer.id} and ${invoice.status} = 'paid')::int`,
+            paidInvoiceCount: sql<number>`(select count(*) from ${invoice} where ${invoice.customerId} = ${customer.id} and ${invoice.status} = 'paid' and ${invoice.deletedAt} is null)::int`,
+            totalSpent: sql<number>`(select coalesce(sum(${invoice.total}), 0) from ${invoice} where ${invoice.customerId} = ${customer.id} and ${invoice.status} = 'paid' and ${invoice.deletedAt} is null)::int`,
           })
           .from(customer)
-          .leftJoin(quote, eq(quote.customerId, customer.id))
+          .leftJoin(quote, and(eq(quote.customerId, customer.id), isNull(quote.deletedAt)))
           .leftJoin(quoteItem, eq(quoteItem.quoteId, quote.id))
           .where(and(isNull(customer.deletedAt), dateFilter, dateToFilter))
           .groupBy(customer.id)
@@ -255,6 +263,7 @@ export const floorRouter = {
         where: and(eq(customer.id, input.id), isNull(customer.deletedAt)),
         with: {
           quotes: {
+            where: (q, { isNull }) => isNull(q.deletedAt),
             orderBy: (q, { desc }) => [desc(q.createdAt)],
             with: {
               createdBy: { columns: { id: true, name: true } },
@@ -264,15 +273,20 @@ export const floorRouter = {
             },
           },
           invoices: {
+            where: (i, { isNull }) => isNull(i.deletedAt),
             orderBy: (i, { desc }) => [desc(i.createdAt)],
             with: {
               quote: { columns: { id: true }, with: { createdBy: { columns: { name: true } } } },
-              payments: { columns: { amount: true } },
+              payments: {
+                where: (p, { isNull }) => isNull(p.deletedAt),
+                columns: { amount: true },
+              },
               pickup: {
                 columns: { pickedUpAt: true },
                 with: { pickedUpBy: { columns: { name: true } } },
               },
               jobs: {
+                where: (j, { isNull }) => isNull(j.deletedAt),
                 with: {
                   invoiceItem: true,
                   technician: { columns: { id: true, name: true } },
@@ -329,7 +343,7 @@ export const floorRouter = {
       const [invoiceRow] = await db
         .select({ count: sql<number>`count(*)::int` })
         .from(invoice)
-        .where(eq(invoice.customerId, input.id));
+        .where(and(eq(invoice.customerId, input.id), isNull(invoice.deletedAt)));
 
       if (invoiceRow && invoiceRow.count > 0) {
         return runEffect(Effect.fail(new CustomerHasInvoices({ customerId: input.id })));
@@ -339,7 +353,9 @@ export const floorRouter = {
         .select({ count: sql<number>`count(*)::int` })
         .from(job)
         .innerJoin(invoice, eq(job.invoiceId, invoice.id))
-        .where(eq(invoice.customerId, input.id));
+        .where(
+          and(eq(invoice.customerId, input.id), isNull(invoice.deletedAt), isNull(job.deletedAt)),
+        );
 
       if (jobRow && jobRow.count > 0) {
         return runEffect(Effect.fail(new CustomerHasJobs({ customerId: input.id })));
@@ -401,10 +417,11 @@ export const floorRouter = {
           const matchingQuoteIds = await db
             .selectDistinct({ id: quote.id })
             .from(quote)
-            .leftJoin(invoice, eq(invoice.quoteId, quote.id))
+            .leftJoin(invoice, and(eq(invoice.quoteId, quote.id), isNull(invoice.deletedAt)))
             .innerJoin(customer, eq(customer.id, quote.customerId))
             .where(
               and(
+                isNull(quote.deletedAt),
                 locationFilter,
                 dateFilter,
                 dateToFilter,
@@ -418,11 +435,26 @@ export const floorRouter = {
 
           if (matchingQuoteIds.length === 0) return [];
 
-          return db.query.quote.findMany({
-            where: inArray(
-              quote.id,
-              matchingQuoteIds.map((r) => r.id),
-            ),
+          return db.query.quote
+            .findMany({
+              where: inArray(
+                quote.id,
+                matchingQuoteIds.map((r) => r.id),
+              ),
+              orderBy: (q, { desc }) => [desc(q.createdAt)],
+              with: {
+                customer: true,
+                createdBy: { columns: { id: true, name: true } },
+                items: true,
+                invoice: true,
+              },
+            })
+            .then(withoutDeletedInvoice);
+        }
+
+        return db.query.quote
+          .findMany({
+            where: and(isNull(quote.deletedAt), locationFilter, dateFilter, dateToFilter),
             orderBy: (q, { desc }) => [desc(q.createdAt)],
             with: {
               customer: true,
@@ -430,24 +462,13 @@ export const floorRouter = {
               items: true,
               invoice: true,
             },
-          });
-        }
-
-        return db.query.quote.findMany({
-          where: and(locationFilter, dateFilter, dateToFilter),
-          orderBy: (q, { desc }) => [desc(q.createdAt)],
-          with: {
-            customer: true,
-            createdBy: { columns: { id: true, name: true } },
-            items: true,
-            invoice: true,
-          },
-        });
+          })
+          .then(withoutDeletedInvoice);
       }),
 
     get: protectedProcedure.input(z.object({ id: z.string() })).handler(async ({ input }) => {
       const found = await db.query.quote.findFirst({
-        where: eq(quote.id, input.id),
+        where: and(eq(quote.id, input.id), isNull(quote.deletedAt)),
         with: {
           customer: true,
           // Name only — the whole user row would put emails and roles on the wire
@@ -456,14 +477,21 @@ export const floorRouter = {
           items: {
             orderBy: (i, { asc }) => [asc(i.sortOrder)],
           },
-          invoice: { with: { payments: { columns: { amount: true } } } },
+          invoice: {
+            with: {
+              payments: {
+                where: (p, { isNull }) => isNull(p.deletedAt),
+                columns: { amount: true },
+              },
+            },
+          },
         },
       });
       if (!found) return found;
 
       // The floor needs the amount already collected to keep a modified quote above it.
       const { invoice: inv, ...rest } = found;
-      if (!inv) return { ...rest, invoice: null, amountPaid: 0 };
+      if (!inv || inv.deletedAt) return { ...rest, invoice: null, amountPaid: 0 };
       const { payments, ...invoiceRow } = inv;
       return {
         ...rest,
@@ -498,7 +526,9 @@ export const floorRouter = {
               totalSpent: sql<number>`coalesce(sum(${invoice.total}), 0)::int`,
             })
             .from(invoice)
-            .where(sql`${invoice.customerId} = ${input.customerId} AND ${invoice.status} = 'paid'`);
+            .where(
+              sql`${invoice.customerId} = ${input.customerId} AND ${invoice.status} = 'paid' AND ${invoice.deletedAt} IS NULL`,
+            );
           const isEligible =
             (stats?.paidCount ?? 0) >= loyaltyConf.purchaseThreshold ||
             (stats?.totalSpent ?? 0) >= loyaltyConf.spendThreshold;
@@ -593,27 +623,40 @@ export const floorRouter = {
         return rows[0]!;
       }),
 
-    delete: adminProcedure.input(z.object({ id: z.string() })).handler(async ({ input }) => {
-      const existing = await db.query.quote.findFirst({
-        where: eq(quote.id, input.id),
-        with: { invoice: true },
-      });
+    delete: adminProcedure
+      .input(z.object({ id: z.string() }))
+      .handler(async ({ input, context }) => {
+        const existing = await db.query.quote.findFirst({
+          where: and(eq(quote.id, input.id), isNull(quote.deletedAt)),
+          with: { invoice: true },
+        });
 
-      if (!existing) throw new Error("Quote not found");
+        if (!existing) throw new Error("Quote not found");
 
-      await db.transaction(async (tx) => {
-        if (existing.invoice) {
-          const invoiceId = existing.invoice.id;
-          await tx.delete(job).where(eq(job.invoiceId, invoiceId));
-          await tx.delete(payment).where(eq(payment.invoiceId, invoiceId));
-          await tx.delete(invoice).where(eq(invoice.id, invoiceId));
-        }
-        await tx.delete(quoteItem).where(eq(quoteItem.quoteId, input.id));
-        await tx.delete(quote).where(eq(quote.id, input.id));
-      });
+        const deletedAt = new Date();
+        const deletedById = context.session.user.id;
+        await db.transaction(async (tx) => {
+          if (existing.invoice) {
+            const invoiceId = existing.invoice.id;
+            await tx
+              .update(job)
+              .set({ deletedAt })
+              .where(and(eq(job.invoiceId, invoiceId), isNull(job.deletedAt)));
+            await tx
+              .update(payment)
+              .set({ deletedAt })
+              .where(and(eq(payment.invoiceId, invoiceId), isNull(payment.deletedAt)));
+            await tx
+              .update(invoice)
+              .set({ deletedAt, deletedById })
+              .where(and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)));
+            await cancelPendingRequests(tx, [invoiceId]);
+          }
+          await tx.update(quote).set({ deletedAt, deletedById }).where(eq(quote.id, input.id));
+        });
 
-      return { success: true as const };
-    }),
+        return { success: true as const };
+      }),
 
     addItem: protectedProcedure
       .input(
@@ -894,7 +937,7 @@ export const floorRouter = {
           Effect.gen(function* () {
             const quoteRow = yield* Effect.tryPromise(() =>
               db.query.quote.findFirst({
-                where: eq(quote.id, input.quoteId),
+                where: and(eq(quote.id, input.quoteId), isNull(quote.deletedAt)),
                 with: { customer: true },
               }),
             );
@@ -954,12 +997,12 @@ export const floorRouter = {
       .input(z.object({ quoteId: z.string() }))
       .handler(async ({ input, context }) => {
         const found = await db.query.quote.findFirst({
-          where: eq(quote.id, input.quoteId),
+          where: and(eq(quote.id, input.quoteId), isNull(quote.deletedAt)),
           columns: { status: true },
           with: {
             items: { columns: { id: true }, where: (i, { eq }) => eq(i.isExcluded, false) },
             termsSignature: { columns: { id: true } },
-            invoice: { columns: { id: true } },
+            invoice: { columns: { id: true, deletedAt: true } },
           },
         });
         if (!found) return runEffect(Effect.fail(new QuoteNotFound({ id: input.quoteId })));
@@ -984,7 +1027,7 @@ export const floorRouter = {
           .where(eq(quote.id, input.quoteId))
           .returning();
 
-        if (found.invoice) {
+        if (found.invoice && !found.invoice.deletedAt) {
           await db.insert(invoiceAuditEvent).values({
             invoiceId: found.invoice.id,
             type: "refinalized",
@@ -1013,7 +1056,7 @@ export const floorRouter = {
       )
       .handler(async ({ input, context }) => {
         const existing = await db.query.quote.findFirst({
-          where: eq(quote.id, input.quoteId),
+          where: and(eq(quote.id, input.quoteId), isNull(quote.deletedAt)),
         });
         if (!existing) throw new Error("Quote not found");
 

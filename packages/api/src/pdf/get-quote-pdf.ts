@@ -1,7 +1,7 @@
 import { db } from "@rim-genie/db";
 import { lineTotalCents } from "@rim-genie/db/line-item";
 import { quote } from "@rim-genie/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import { renderQuotePdf } from "./render-quote-pdf";
 
@@ -9,7 +9,7 @@ export async function getQuotePdf(
   quoteId: string,
 ): Promise<{ buffer: Buffer; quoteNumber: number } | null> {
   const quoteRow = await db.query.quote.findFirst({
-    where: eq(quote.id, quoteId),
+    where: and(eq(quote.id, quoteId), isNull(quote.deletedAt)),
     with: {
       customer: true,
       createdBy: { columns: { name: true } },

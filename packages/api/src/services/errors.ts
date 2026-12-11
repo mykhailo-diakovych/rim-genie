@@ -181,6 +181,14 @@ export class InvoiceNotInCashierQueue extends Data.TaggedError("InvoiceNotInCash
   invoiceId: string;
 }> {}
 
+export class TechnicianApprovalRequired extends Data.TaggedError("TechnicianApprovalRequired")<{
+  invoiceId: string;
+}> {}
+
+export class TechnicianApprovalNotNeeded extends Data.TaggedError("TechnicianApprovalNotNeeded")<{
+  invoiceId: string;
+}> {}
+
 export class InvoiceModificationAlreadyPending extends Data.TaggedError(
   "InvoiceModificationAlreadyPending",
 )<{

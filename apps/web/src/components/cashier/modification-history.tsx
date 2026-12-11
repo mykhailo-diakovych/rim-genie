@@ -6,6 +6,8 @@ import { formatCents } from "@/lib/format-currency";
 import { orpc } from "@/utils/orpc";
 
 const STATUS_LABELS: Record<string, string> = {
+  draft: "Draft",
+  pending: "Pending",
   completed: "Sent to Cashier",
   finalized: "Finalized",
   pending_finalization: "Pending Finalization",
@@ -40,7 +42,7 @@ export function ModificationHistory({ invoiceId }: { invoiceId: string }) {
 
   return (
     <div className="overflow-hidden rounded-xl border border-card-line bg-white p-3 shadow-card print:hidden">
-      <h3 className="mb-2 font-rubik text-base font-medium text-body">Modification History</h3>
+      <h3 className="mb-2 font-rubik text-base font-medium text-body">Invoice History</h3>
       <ol className="flex flex-col">
         {events.map((event) => {
           const actor = event.actor?.name ?? "Unknown";
@@ -51,6 +53,10 @@ export function ModificationHistory({ invoiceId }: { invoiceId: string }) {
             modification_rejected: `Modification declined by ${actor}`,
             refinalized: `Re-finalized by ${actor}`,
             sent_to_cashier: `Sent to Cashier by ${actor}`,
+            technician_approval_requested: `Technician approval requested by ${actor}`,
+            technician_approval_approved: `Technician approval granted by ${actor}`,
+            technician_approval_rejected: `Technician approval declined by ${actor}`,
+            deleted: `Deleted by ${actor}`,
           }[event.type];
           const details = event.details;
 
@@ -63,12 +69,14 @@ export function ModificationHistory({ invoiceId }: { invoiceId: string }) {
                 <span className="text-sm text-body">{title}</span>
                 <span className="text-xs text-label">{formatDateTime(event.createdAt)}</span>
               </div>
-              {event.type === "modification_requested" && request && (
-                <span className="text-xs text-label">
-                  Assigned to {request.assignedAdmin?.name ?? "Unknown"} · Reason:{" "}
-                  {request.reason || "No reason provided"}
-                </span>
-              )}
+              {(event.type === "modification_requested" ||
+                event.type === "technician_approval_requested") &&
+                request && (
+                  <span className="text-xs text-label">
+                    Assigned to {request.assignedAdmin?.name ?? "Unknown"} · Reason:{" "}
+                    {request.reason || "No reason provided"}
+                  </span>
+                )}
               {event.fromStatus && event.toStatus && (
                 <span className="text-xs text-label">
                   Status: {STATUS_LABELS[event.fromStatus] ?? event.fromStatus} →{" "}

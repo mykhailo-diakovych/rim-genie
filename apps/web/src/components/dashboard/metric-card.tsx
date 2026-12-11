@@ -41,6 +41,7 @@ interface MetricCardProps {
   sparkline: number[];
   accentColor: string;
   icon: (props: SVGProps<SVGSVGElement>) => React.ReactElement;
+  action?: React.ReactNode;
 }
 
 export function MetricCard({
@@ -51,6 +52,7 @@ export function MetricCard({
   sparkline,
   accentColor,
   icon: Icon,
+  action,
 }: MetricCardProps) {
   const isPositive = (change ?? 0) >= 0;
   const chartColor = isPositive ? CHART_GREEN : CHART_RED;
@@ -68,10 +70,11 @@ export function MetricCard({
         >
           <Icon className="size-6 text-white" />
         </div>
-        <div className="flex flex-col leading-4.5">
+        <div className="flex flex-1 flex-col leading-4.5">
           <span className="font-rubik text-sm font-medium text-body">{title}</span>
           <span className="font-rubik text-xs text-label">{subtitle}</span>
         </div>
+        {action}
       </div>
 
       {/* Bottom block: value+badge+label | chart */}

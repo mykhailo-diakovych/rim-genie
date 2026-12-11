@@ -1,8 +1,8 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import { auth } from "@rim-genie/auth";
 import { db } from "@rim-genie/db";
-import { user, userLocation } from "@rim-genie/db/schema";
+import { location, user, userLocation } from "@rim-genie/db/schema";
 
 function parseCookie(headers: Headers, name: string): string | null {
   const cookie = headers.get("cookie");
@@ -18,14 +18,29 @@ async function resolveLocation(
   fallbackLocation: string | null,
 ): Promise<string | null> {
   if (role === "admin") {
-    return cookieLocation ?? fallbackLocation;
+    if (cookieLocation) {
+      const [active] = await db
+        .select({ id: location.id })
+        .from(location)
+        .where(and(eq(location.id, cookieLocation), isNull(location.deletedAt)))
+        .limit(1);
+      if (active) return cookieLocation;
+    }
+    return fallbackLocation;
   }
 
   if (cookieLocation) {
     const [assignment] = await db
       .select({ locationId: userLocation.locationId })
       .from(userLocation)
-      .where(and(eq(userLocation.userId, userId), eq(userLocation.locationId, cookieLocation)))
+      .innerJoin(location, eq(userLocation.locationId, location.id))
+      .where(
+        and(
+          eq(userLocation.userId, userId),
+          eq(userLocation.locationId, cookieLocation),
+          isNull(location.deletedAt),
+        ),
+      )
       .limit(1);
     if (assignment) return cookieLocation;
   }

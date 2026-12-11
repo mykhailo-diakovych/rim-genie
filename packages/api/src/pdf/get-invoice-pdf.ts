@@ -1,7 +1,7 @@
 import { db } from "@rim-genie/db";
 import { lineTotalCents } from "@rim-genie/db/line-item";
 import { invoice } from "@rim-genie/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import { renderInvoicePdf } from "./render-invoice-pdf";
 
@@ -9,7 +9,7 @@ export async function getInvoicePdf(
   invoiceId: string,
 ): Promise<{ buffer: Buffer; invoiceNumber: number } | null> {
   const invoiceRow = await db.query.invoice.findFirst({
-    where: eq(invoice.id, invoiceId),
+    where: and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)),
     with: {
       customer: true,
       createdBy: { columns: { name: true } },
@@ -17,6 +17,7 @@ export async function getInvoicePdf(
         orderBy: (i, { asc }) => [asc(i.sortOrder)],
       },
       payments: {
+        where: (p, { isNull }) => isNull(p.deletedAt),
         orderBy: (p, { desc }) => [desc(p.createdAt)],
         with: { receivedBy: true },
       },
@@ -44,6 +45,7 @@ export async function getInvoicePdf(
     total: invoiceRow.total,
     status: invoiceRow.status,
     notes: invoiceRow.notes,
+    customerReason: invoiceRow.quote?.customerReason ?? null,
     // The person who prepared the *quote*, so the customer sees the same name on
     // the invoice as on the quote it came from. The invoice's own createdBy is
     // whoever converted it to an invoice, which is a different question.

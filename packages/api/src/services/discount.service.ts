@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { isQuoteEditable } from "@rim-genie/db/quote-status";
@@ -37,7 +37,7 @@ export function requestQuoteDiscount(input: {
 
     const found = yield* Effect.tryPromise(() =>
       db.query.quote.findFirst({
-        where: eq(quote.id, input.quoteId),
+        where: and(eq(quote.id, input.quoteId), isNull(quote.deletedAt)),
         with: { customer: true },
       }),
     );
@@ -151,6 +151,10 @@ export function approve(input: {
 
     if (request.status !== "pending") {
       return yield* Effect.fail(new DiscountRequestAlreadyResolved({ id: input.requestId }));
+    }
+
+    if (request.quote?.deletedAt) {
+      return yield* Effect.fail(new QuoteNotFound({ id: request.quote.id }));
     }
 
     if (request.quote && !isQuoteEditable(request.quote.status)) {

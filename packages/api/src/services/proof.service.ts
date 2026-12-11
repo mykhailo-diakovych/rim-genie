@@ -56,7 +56,13 @@ function requireJobInProgress(invoiceId: string, jobId?: string) {
       db
         .select({ id: job.id, status: job.status })
         .from(job)
-        .where(and(eq(job.invoiceId, invoiceId), jobId ? eq(job.id, jobId) : undefined)),
+        .where(
+          and(
+            eq(job.invoiceId, invoiceId),
+            isNull(job.deletedAt),
+            jobId ? eq(job.id, jobId) : undefined,
+          ),
+        ),
     );
     if (!jobs.some((j) => j.status === "accepted" || j.status === "in_progress")) {
       return yield* Effect.fail(new ProofUploadNotAllowed({ invoiceId }));
@@ -151,6 +157,7 @@ export function addProofNote(invoiceId: string, jobId: string | undefined, note:
         .where(
           and(
             eq(job.invoiceId, invoiceId),
+            isNull(job.deletedAt),
             jobId ? eq(job.id, jobId) : inArray(job.status, ["accepted", "in_progress"]),
           ),
         ),
@@ -164,7 +171,10 @@ export function addProofNote(invoiceId: string, jobId: string | undefined, note:
 export function invoiceIdOfJob(jobId: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId), columns: { invoiceId: true } }),
+      db.query.job.findFirst({
+        where: and(eq(job.id, jobId), isNull(job.deletedAt)),
+        columns: { invoiceId: true },
+      }),
     );
     if (!found) {
       return yield* Effect.fail(new JobNotFound({ id: jobId }));

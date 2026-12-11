@@ -1,5 +1,5 @@
-import { Effect } from "effect";
-import { and, eq, ne, sql, sum } from "drizzle-orm";
+import { Cause, Effect } from "effect";
+import { and, eq, isNull, ne, sql, sum } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { invoice, job, jobPickup, payment } from "@rim-genie/db/schema";
@@ -16,14 +16,20 @@ import {
   InvoiceAlreadyPickedUp,
   InvoiceJobsNotReady,
   PickupSignatureRequired,
+  TechnicianApprovalRequired,
 } from "./errors";
+import {
+  cancelPendingRequests,
+  hasApprovedTechnicianRequest,
+  invoiceBalance,
+} from "./invoice-modification.service";
 import * as NotificationService from "./notification.service";
 
-export function sendToTechnician(invoiceId: string) {
+export function sendToTechnician(invoiceId: string, options: { bypassApproval: boolean }) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
       db.query.invoice.findFirst({
-        where: eq(invoice.id, invoiceId),
+        where: and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)),
         with: { items: true },
       }),
     );
@@ -36,25 +42,42 @@ export function sendToTechnician(invoiceId: string) {
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(job)
-        .where(eq(job.invoiceId, invoiceId)),
+        .where(and(eq(job.invoiceId, invoiceId), isNull(job.deletedAt))),
     );
 
     if (existing && existing.count > 0) {
       return yield* Effect.fail(new JobsAlreadyCreated({ invoiceId }));
     }
 
-    const jobs = yield* Effect.tryPromise(() =>
-      db
-        .insert(job)
-        .values(
-          found.items.map((item) => ({
-            invoiceId,
-            invoiceItemId: item.id,
-            status: "pending" as const,
-          })),
-        )
-        .returning(),
-    );
+    if (!options.bypassApproval && (yield* invoiceBalance(invoiceId)) > 0) {
+      if (!(yield* hasApprovedTechnicianRequest(invoiceId))) {
+        return yield* Effect.fail(new TechnicianApprovalRequired({ invoiceId }));
+      }
+    }
+
+    const jobs = yield* Effect.tryPromise({
+      try: () =>
+        db.transaction(async (tx) => {
+          const rows = await tx
+            .insert(job)
+            .values(
+              found.items.map((item) => ({
+                invoiceId,
+                invoiceItemId: item.id,
+                status: "pending" as const,
+              })),
+            )
+            .returning();
+          await cancelPendingRequests(tx, [invoiceId], "send_to_technician");
+          return rows;
+        }),
+      catch: (error) => {
+        const e = error as { constraint?: string; cause?: { constraint?: string } };
+        return (e?.cause?.constraint ?? e?.constraint) === "job_invoiceItemId_unique"
+          ? new JobsAlreadyCreated({ invoiceId })
+          : new Cause.UnknownException(error);
+      },
+    });
 
     return jobs;
   });
@@ -63,7 +86,7 @@ export function sendToTechnician(invoiceId: string) {
 export function acceptJob(jobId: string, technicianId: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -98,7 +121,7 @@ export function completeJob(jobId: string) {
         const [target] = await tx
           .select({ invoiceId: job.invoiceId })
           .from(job)
-          .where(eq(job.id, jobId));
+          .where(and(eq(job.id, jobId), isNull(job.deletedAt)));
         if (!target) return { type: "notFound" } as const;
 
         // Locking the invoice serializes completions of its jobs, so when the last two jobs
@@ -127,7 +150,13 @@ export function completeJob(jobId: string) {
         const [open] = await tx
           .select({ count: sql<number>`count(*)::int` })
           .from(job)
-          .where(and(eq(job.invoiceId, target.invoiceId), ne(job.status, "completed")));
+          .where(
+            and(
+              eq(job.invoiceId, target.invoiceId),
+              ne(job.status, "completed"),
+              isNull(job.deletedAt),
+            ),
+          );
 
         return { type: "ok", job: updated!, invoiceCompleted: open?.count === 0 } as const;
       }),
@@ -149,7 +178,7 @@ export function completeJob(jobId: string) {
 export function setDueDate(jobId: string, dueDate: Date, isOvernight: boolean) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -167,7 +196,7 @@ export function setDueDate(jobId: string, dueDate: Date, isOvernight: boolean) {
 export function addNote(jobId: string, note: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -221,14 +250,14 @@ export function markInvoicePickedUp({
         const [inv] = await tx
           .select({ total: invoice.total, customerId: invoice.customerId })
           .from(invoice)
-          .where(eq(invoice.id, invoiceId))
+          .where(and(eq(invoice.id, invoiceId), isNull(invoice.deletedAt)))
           .for("update");
         if (!inv) return { type: "notFound" } as const;
 
         const jobs = await tx
           .select({ id: job.id, status: job.status, isPickedUp: job.isPickedUp })
           .from(job)
-          .where(eq(job.invoiceId, invoiceId))
+          .where(and(eq(job.invoiceId, invoiceId), isNull(job.deletedAt)))
           .for("update");
 
         // Jobs already flagged as picked up predate per-invoice pickup; the rest go out together.
@@ -241,7 +270,7 @@ export function markInvoicePickedUp({
         const [paidRow] = await tx
           .select({ paid: sum(payment.amount) })
           .from(payment)
-          .where(eq(payment.invoiceId, invoiceId));
+          .where(and(eq(payment.invoiceId, invoiceId), isNull(payment.deletedAt)));
         const balance = inv.total - Number(paidRow?.paid ?? 0);
         if (balance > 0) return { type: "balance", balance } as const;
 
@@ -264,6 +293,7 @@ export function markInvoicePickedUp({
           .where(
             and(
               eq(job.invoiceId, invoiceId),
+              isNull(job.deletedAt),
               eq(job.isPickedUp, false),
               eq(job.status, "completed"),
             ),
@@ -320,7 +350,7 @@ export function markAsOvernight(jobId: string, note?: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
       db.query.job.findFirst({
-        where: eq(job.id, jobId),
+        where: and(eq(job.id, jobId), isNull(job.deletedAt)),
         with: { invoiceItem: true, invoice: { with: { customer: true } } },
       }),
     );
@@ -358,7 +388,7 @@ export function markAsOvernight(jobId: string, note?: string) {
 export function markAsMissing(jobId: string, note?: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -386,7 +416,7 @@ export function markAsMissing(jobId: string, note?: string) {
 export function reverseJob(jobId: string, reason: string) {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() =>
-      db.query.job.findFirst({ where: eq(job.id, jobId) }),
+      db.query.job.findFirst({ where: and(eq(job.id, jobId), isNull(job.deletedAt)) }),
     );
 
     if (!found) {
@@ -411,6 +441,8 @@ export function reverseJob(jobId: string, reason: string) {
           startedAt: null,
           completedAt: null,
           specialNotes: notes,
+          reversedAt: new Date(),
+          reversalReason: reason,
         })
         .where(eq(job.id, jobId))
         .returning(),

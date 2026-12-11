@@ -79,7 +79,7 @@ const BRAKE_SERVICE_TYPES = [
 const MULTI_SELECT_RIM_GROUPS = new Set(["build-up", "crack-fix", "sprong"]);
 
 // Groups where each selected option carries its own quantity instead of one per group.
-const PER_OPTION_QTY_GROUPS = new Set(["crack-fix"]);
+const PER_OPTION_QTY_GROUPS = new Set(["crack-fix", "sprong"]);
 
 const VEHICLE_TYPE_MAP: Record<string, "truck" | "car_suv" | "motorcycle"> = {
   Truck: "truck",

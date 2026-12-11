@@ -30,6 +30,7 @@ export const servicePrice = pgTable(
     minSize: integer("min_size"),
     maxSize: integer("max_size"),
     unitCost: integer("unit_cost").notNull(),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()

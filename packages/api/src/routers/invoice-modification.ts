@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { invoiceApprovalTypeEnum } from "@rim-genie/db/schema";
+
 import { adminProcedure, cashierProcedure } from "../index";
 import * as InvoiceModificationService from "../services/invoice-modification.service";
 import { runEffect } from "../services/run-effect";
@@ -15,6 +17,7 @@ export const invoiceModificationRouter = {
         invoiceId: z.string(),
         assignedAdminId: z.string().min(1),
         reason: z.string().max(500).optional(),
+        type: z.enum(invoiceApprovalTypeEnum.enumValues).default("modification"),
       }),
     )
     .handler(async ({ input, context }) => {
@@ -27,9 +30,16 @@ export const invoiceModificationRouter = {
     }),
 
   pendingForInvoice: cashierProcedure
-    .input(z.object({ invoiceId: z.string() }))
+    .input(
+      z.object({
+        invoiceId: z.string(),
+        type: z.enum(invoiceApprovalTypeEnum.enumValues).default("modification"),
+      }),
+    )
     .handler(async ({ input }) => {
-      return runEffect(InvoiceModificationService.getPendingForInvoice(input.invoiceId));
+      return runEffect(
+        InvoiceModificationService.getPendingForInvoice(input.invoiceId, input.type),
+      );
     }),
 
   history: cashierProcedure

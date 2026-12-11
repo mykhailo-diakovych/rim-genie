@@ -131,7 +131,15 @@ const TAG_MAP: Record<
   },
   InvoiceModificationAlreadyPending: {
     code: "CONFLICT",
-    message: "A modification request is already pending for this invoice",
+    message: "A request of this kind is already pending for this invoice",
+  },
+  TechnicianApprovalRequired: {
+    code: "FORBIDDEN",
+    message: "This invoice has an outstanding balance. Request Admin Approval first.",
+  },
+  TechnicianApprovalNotNeeded: {
+    code: "BAD_REQUEST",
+    message: "This invoice has no outstanding balance and can be sent to the Technician directly",
   },
   InvoiceModificationNotFound: { code: "NOT_FOUND", message: "Modification request not found" },
   InvoiceModificationAlreadyResolved: {

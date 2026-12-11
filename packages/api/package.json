@@ -41,6 +41,7 @@
     "dotenv": "catalog:",
     "drizzle-orm": "catalog:",
     "effect": "catalog:",
+    "exceljs": "catalog:",
     "resend": "^6.9.3",
     "zod": "catalog:"
   },

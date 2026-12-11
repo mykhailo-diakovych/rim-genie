@@ -11,6 +11,7 @@ export const location = pgTable(
       .$defaultFn(() => crypto.randomUUID()),
     name: text("name").notNull(),
     address: text("address").notNull(),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()

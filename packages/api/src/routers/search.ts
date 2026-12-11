@@ -80,14 +80,17 @@ export const searchRouter = {
               .from(quote)
               .innerJoin(customer, eq(customer.id, quote.customerId))
               .where(
-                isNumericQuery
-                  ? sql`${quote.quoteNumber}::text ILIKE ${pattern}`
-                  : or(
-                      sql`${quote.quoteNumber}::text ILIKE ${pattern}`,
-                      ilike(customer.name, pattern),
-                      ilike(customer.phone, pattern),
-                      ilike(customer.email, pattern),
-                    ),
+                and(
+                  isNull(quote.deletedAt),
+                  isNumericQuery
+                    ? sql`${quote.quoteNumber}::text ILIKE ${pattern}`
+                    : or(
+                        sql`${quote.quoteNumber}::text ILIKE ${pattern}`,
+                        ilike(customer.name, pattern),
+                        ilike(customer.phone, pattern),
+                        ilike(customer.email, pattern),
+                      ),
+                ),
               )
               .orderBy(desc(quote.createdAt))
               .limit(filter === "quote" ? 20 : 5)
@@ -106,6 +109,8 @@ export const searchRouter = {
               .innerJoin(customer, eq(customer.id, invoice.customerId))
               .where(
                 and(
+                  isNull(invoice.deletedAt),
+                  isNull(quote.deletedAt),
                   eq(quote.status, SENT_TO_CASHIER_STATUS),
                   isNumericQuery
                     ? sql`${invoice.invoiceNumber}::text ILIKE ${pattern}`

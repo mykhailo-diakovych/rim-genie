@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { and, eq, desc, sql } from "drizzle-orm";
+import { and, eq, desc, isNull, sql } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
 import { inventoryRecord, job } from "@rim-genie/db/schema";
@@ -31,7 +31,9 @@ export function createEOD(input: {
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(job)
-        .where(and(eq(job.isOvernight, true), sql`${job.status} != 'completed'`)),
+        .where(
+          and(isNull(job.deletedAt), eq(job.isOvernight, true), sql`${job.status} != 'completed'`),
+        ),
     );
 
     const [record] = yield* Effect.tryPromise(() =>
@@ -90,7 +92,9 @@ export function createSOD(input: {
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(job)
-        .where(and(eq(job.isOvernight, true), sql`${job.status} != 'completed'`)),
+        .where(
+          and(isNull(job.deletedAt), eq(job.isOvernight, true), sql`${job.status} != 'completed'`),
+        ),
     );
 
     const [record] = yield* Effect.tryPromise(() =>

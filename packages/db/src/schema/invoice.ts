@@ -57,6 +57,8 @@ export const invoice = pgTable(
       .references(() => user.id, { onDelete: "restrict" }),
     // Inherited from the originating quote — see the note on `quote.locationId`.
     locationId: text("location_id").references(() => location.id, { onDelete: "restrict" }),
+    deletedAt: timestamp("deleted_at"),
+    deletedById: text("deleted_by_id").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -69,6 +71,7 @@ export const invoice = pgTable(
     index("invoice_createdById_idx").on(table.createdById),
     index("invoice_status_idx").on(table.status),
     index("invoice_locationId_idx").on(table.locationId),
+    index("invoice_deletedAt_idx").on(table.deletedAt),
   ],
 );
 
@@ -126,6 +129,7 @@ export const payment = pgTable(
     receivedById: text("received_by_id")
       .notNull()
       .references(() => user.id, { onDelete: "restrict" }),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [

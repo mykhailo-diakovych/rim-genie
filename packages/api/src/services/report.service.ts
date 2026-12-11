@@ -35,7 +35,9 @@ export async function generateDailyReport(dateStr: string) {
         count: sql<string>`COUNT(*)::text`,
       })
       .from(payment)
-      .where(and(gte(payment.createdAt, start), lt(payment.createdAt, end))),
+      .where(
+        and(isNull(payment.deletedAt), gte(payment.createdAt, start), lt(payment.createdAt, end)),
+      ),
 
     db
       .select({
@@ -44,41 +46,68 @@ export async function generateDailyReport(dateStr: string) {
         count: sql<string>`COUNT(*)::text`,
       })
       .from(payment)
-      .where(and(gte(payment.createdAt, start), lt(payment.createdAt, end)))
+      .where(
+        and(isNull(payment.deletedAt), gte(payment.createdAt, start), lt(payment.createdAt, end)),
+      )
       .groupBy(payment.mode),
 
     db
       .select({ count: count() })
       .from(job)
       .where(
-        and(eq(job.status, "completed"), gte(job.completedAt, start), lt(job.completedAt, end)),
+        and(
+          isNull(job.deletedAt),
+          eq(job.status, "completed"),
+          gte(job.completedAt, start),
+          lt(job.completedAt, end),
+        ),
       ),
 
-    db.select({ count: count() }).from(job).where(ne(job.status, "completed")),
+    db
+      .select({ count: count() })
+      .from(job)
+      .where(and(isNull(job.deletedAt), ne(job.status, "completed"))),
 
     db
       .select({ count: count() })
       .from(job)
-      .where(sql`${job.status} IN ('accepted', 'in_progress')`),
+      .where(and(isNull(job.deletedAt), sql`${job.status} IN ('accepted', 'in_progress')`)),
 
     db
       .select({ count: count() })
       .from(job)
-      .where(and(eq(job.isOvernight, true), gte(job.completedAt, start), lt(job.completedAt, end))),
+      .where(
+        and(
+          isNull(job.deletedAt),
+          eq(job.isOvernight, true),
+          gte(job.completedAt, start),
+          lt(job.completedAt, end),
+        ),
+      ),
 
     db
       .select({ count: count() })
       .from(invoice)
-      .where(and(gte(invoice.createdAt, start), lt(invoice.createdAt, end))),
+      .where(
+        and(isNull(invoice.deletedAt), gte(invoice.createdAt, start), lt(invoice.createdAt, end)),
+      ),
 
-    db.select({ count: count() }).from(invoice).where(eq(invoice.status, "paid")),
+    db
+      .select({ count: count() })
+      .from(invoice)
+      .where(and(isNull(invoice.deletedAt), eq(invoice.status, "paid"))),
 
-    db.select({ count: count() }).from(invoice).where(eq(invoice.status, "unpaid")),
+    db
+      .select({ count: count() })
+      .from(invoice)
+      .where(and(isNull(invoice.deletedAt), eq(invoice.status, "unpaid"))),
 
     db
       .select({ total: sql<string>`COALESCE(SUM(${invoice.total}), 0)::text` })
       .from(invoice)
-      .where(and(gte(invoice.createdAt, start), lt(invoice.createdAt, end))),
+      .where(
+        and(isNull(invoice.deletedAt), gte(invoice.createdAt, start), lt(invoice.createdAt, end)),
+      ),
 
     db.execute<{
       name: string;
@@ -90,7 +119,7 @@ export async function generateDailyReport(dateStr: string) {
         COUNT(*) FILTER (WHERE j.status IN ('accepted', 'in_progress'))::text AS "activeJobs",
         COUNT(*) FILTER (WHERE j.status = 'completed' AND j.completed_at >= ${start.toISOString()}::timestamptz AND j.completed_at < ${end.toISOString()}::timestamptz)::text AS "completedJobs"
       FROM ${user} u
-      LEFT JOIN ${job} j ON j.technician_id = u.id
+      LEFT JOIN ${job} j ON j.technician_id = u.id AND j.deleted_at IS NULL
       WHERE u.role = 'technician'
       GROUP BY u.id, u.name
       ORDER BY COUNT(*) FILTER (WHERE j.status IN ('accepted', 'in_progress')) DESC
@@ -101,6 +130,7 @@ export async function generateDailyReport(dateStr: string) {
       .from(job)
       .where(
         and(
+          isNull(job.deletedAt),
           ne(job.status, "completed"),
           lt(job.dueDate, new Date()),
           sql`${job.dueDate} IS NOT NULL`,
@@ -115,9 +145,12 @@ export async function generateDailyReport(dateStr: string) {
     db
       .select({ count: count() })
       .from(job)
-      .where(and(isNull(job.technicianId), ne(job.status, "completed"))),
+      .where(and(isNull(job.deletedAt), isNull(job.technicianId), ne(job.status, "completed"))),
 
-    db.select({ count: count() }).from(invoice).where(eq(invoice.status, "unpaid")),
+    db
+      .select({ count: count() })
+      .from(invoice)
+      .where(and(isNull(invoice.deletedAt), eq(invoice.status, "unpaid"))),
   ]);
 
   return {

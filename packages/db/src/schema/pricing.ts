@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -8,7 +8,7 @@ import {
   pgTable,
   text,
   timestamp,
-  unique,
+  uniqueIndex,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
@@ -69,6 +69,7 @@ export const jobType = pgTable(
     config: jsonb("config").$type<JobTypeConfig>().default({}).notNull(),
     sortOrder: integer("sort_order").default(0).notNull(),
     isActive: boolean("is_active").default(true).notNull(),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -76,7 +77,9 @@ export const jobType = pgTable(
       .notNull(),
   },
   (table) => [
-    unique("job_type_key_unique").on(table.key),
+    uniqueIndex("job_type_key_unique")
+      .on(table.key)
+      .where(sql`${table.deletedAt} IS NULL`),
     index("job_type_category_idx").on(table.category),
     index("job_type_section_idx").on(table.section),
     index("job_type_parent_idx").on(table.parentId),
@@ -98,10 +101,13 @@ export const jobTypeExclusion = pgTable(
     jobTypeBId: text("job_type_b_id")
       .notNull()
       .references(() => jobType.id, { onDelete: "cascade" }),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
-    unique("job_type_exclusion_pair_unique").on(table.jobTypeAId, table.jobTypeBId),
+    uniqueIndex("job_type_exclusion_pair_unique")
+      .on(table.jobTypeAId, table.jobTypeBId)
+      .where(sql`${table.deletedAt} IS NULL`),
     index("job_type_exclusion_a_idx").on(table.jobTypeAId),
     index("job_type_exclusion_b_idx").on(table.jobTypeBId),
   ],
@@ -129,13 +135,18 @@ export const vehicleSize = pgTable(
     key: text("key").notNull(),
     sortOrder: integer("sort_order").default(0).notNull(),
     isActive: boolean("is_active").default(true).notNull(),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => [unique("vehicle_size_key_unique").on(table.key)],
+  (table) => [
+    uniqueIndex("vehicle_size_key_unique")
+      .on(table.key)
+      .where(sql`${table.deletedAt} IS NULL`),
+  ],
 );
 
 // ─── Powder-coat colors (R7) ────────────────────────────────────────────────
@@ -150,13 +161,18 @@ export const powderCoatColor = pgTable(
     hex: text("hex"),
     sortOrder: integer("sort_order").default(0).notNull(),
     isActive: boolean("is_active").default(true).notNull(),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => [unique("powder_coat_color_key_unique").on(table.key)],
+  (table) => [
+    uniqueIndex("powder_coat_color_key_unique")
+      .on(table.key)
+      .where(sql`${table.deletedAt} IS NULL`),
+  ],
 );
 
 // ─── Brake / skimming prices — by vehicle size (R5, sheet 3.3) ──────────────
@@ -173,6 +189,7 @@ export const brakeServicePrice = pgTable(
     unit: brakeUnitEnum("unit").notNull(),
     removalIncluded: boolean("removal_included").default(false).notNull(),
     unitCost: integer("unit_cost").notNull(),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -180,11 +197,9 @@ export const brakeServicePrice = pgTable(
       .notNull(),
   },
   (table) => [
-    unique("brake_service_price_combo_unique").on(
-      table.vehicleSizeId,
-      table.unit,
-      table.removalIncluded,
-    ),
+    uniqueIndex("brake_service_price_combo_unique")
+      .on(table.vehicleSizeId, table.unit, table.removalIncluded)
+      .where(sql`${table.deletedAt} IS NULL`),
     index("brake_service_price_vehicle_idx").on(table.vehicleSizeId),
   ],
 );
@@ -201,6 +216,7 @@ export const powderCoatPrice = pgTable(
     scope: powderCoatScopeEnum("scope").notNull(),
     colorCount: integer("color_count").notNull(),
     unitCost: integer("unit_cost").notNull(),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -208,12 +224,9 @@ export const powderCoatPrice = pgTable(
       .notNull(),
   },
   (table) => [
-    unique("powder_coat_price_combo_unique").on(
-      table.minSize,
-      table.maxSize,
-      table.scope,
-      table.colorCount,
-    ),
+    uniqueIndex("powder_coat_price_combo_unique")
+      .on(table.minSize, table.maxSize, table.scope, table.colorCount)
+      .where(sql`${table.deletedAt} IS NULL`),
     index("powder_coat_price_size_idx").on(table.minSize, table.maxSize),
   ],
 );
@@ -229,6 +242,7 @@ export const spotPolishPrice = pgTable(
     jobTypeKey: text("job_type_key").notNull(),
     sizeBucket: spotPolishSizeEnum("size_bucket").notNull(),
     unitCost: integer("unit_cost").notNull(),
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -236,7 +250,9 @@ export const spotPolishPrice = pgTable(
       .notNull(),
   },
   (table) => [
-    unique("spot_polish_price_combo_unique").on(table.jobTypeKey, table.sizeBucket),
+    uniqueIndex("spot_polish_price_combo_unique")
+      .on(table.jobTypeKey, table.sizeBucket)
+      .where(sql`${table.deletedAt} IS NULL`),
     index("spot_polish_price_jobtype_idx").on(table.jobTypeKey),
   ],
 );

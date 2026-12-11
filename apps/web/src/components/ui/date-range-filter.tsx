@@ -3,7 +3,15 @@ import { Calendar } from "lucide-react";
 
 import { Select, SelectOption, SelectPopup, SelectTrigger } from "@/components/ui/select";
 
-export const DATE_RANGES = ["today", "7d", "30d", "90d", "all"] as const;
+export const DATE_RANGES = ["today", "7d", "30d", "90d", "thisMonth", "thisYear", "all"] as const;
+
+export const STANDARD_DATE_RANGES = [
+  "today",
+  "7d",
+  "30d",
+  "90d",
+  "all",
+] as const satisfies readonly (typeof DATE_RANGES)[number][];
 export type DatePreset = (typeof DATE_RANGES)[number];
 
 export type CustomRange = { from: string | null; to: string | null };
@@ -14,6 +22,8 @@ export const DATE_RANGE_LABELS: Record<DatePreset, string> = {
   "7d": "Last 7 days",
   "30d": "Last 30 days",
   "90d": "Last 90 days",
+  thisMonth: "This month",
+  thisYear: "This year",
   all: "All time",
 };
 
@@ -54,8 +64,10 @@ export function getDateFrom(range: DateRange): string | undefined {
     return d.toISOString();
   }
   if (range === "all") return undefined;
-  if (range === "today") {
+  if (range === "today" || range === "thisMonth" || range === "thisYear") {
     const d = new Date();
+    if (range !== "today") d.setDate(1);
+    if (range === "thisYear") d.setMonth(0);
     d.setHours(0, 0, 0, 0);
     return d.toISOString();
   }
@@ -89,6 +101,20 @@ export function parseDateRange(value: unknown, fallback: DateRange): DateRange {
   return fallback;
 }
 
+export function getCalendarBounds(range: DateRange): { from?: string; to?: string } {
+  if (isCustomRange(range)) {
+    return { from: range.from ?? undefined, to: range.to ?? undefined };
+  }
+  if (range === "all") return {};
+  const from = new Date();
+  if (range === "thisMonth" || range === "thisYear") from.setDate(1);
+  if (range === "thisYear") from.setMonth(0);
+  if (range === "7d" || range === "30d" || range === "90d") {
+    from.setDate(from.getDate() - (range === "7d" ? 7 : range === "30d" ? 30 : 90));
+  }
+  return { from: toDateInputValue(from), to: toDateInputValue(new Date()) };
+}
+
 function toDateInputValue(d: Date): string {
   const month = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
@@ -105,9 +131,16 @@ function defaultCustomRange(): CustomRange {
 interface DateRangeFilterProps {
   value: DateRange;
   onChange: (value: DateRange) => void;
+  presets?: readonly DatePreset[];
+  "aria-label"?: string;
 }
 
-export function DateRangeFilter({ value, onChange }: DateRangeFilterProps) {
+export function DateRangeFilter({
+  value,
+  onChange,
+  presets = STANDARD_DATE_RANGES,
+  "aria-label": ariaLabel = "Date range",
+}: DateRangeFilterProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Select
@@ -120,7 +153,7 @@ export function DateRangeFilter({ value, onChange }: DateRangeFilterProps) {
           }
         }}
       >
-        <SelectTrigger className="w-40">
+        <SelectTrigger className="w-40" aria-label={ariaLabel}>
           <div className="flex items-center gap-1.5">
             <Calendar className="size-4 shrink-0 text-label" />
             <span className="truncate">
@@ -129,7 +162,7 @@ export function DateRangeFilter({ value, onChange }: DateRangeFilterProps) {
           </div>
         </SelectTrigger>
         <SelectPopup>
-          {DATE_RANGES.map((range) => (
+          {presets.map((range) => (
             <SelectOption key={range} value={range}>
               {DATE_RANGE_LABELS[range]}
             </SelectOption>
