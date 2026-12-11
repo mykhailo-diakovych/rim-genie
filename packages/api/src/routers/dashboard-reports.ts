@@ -176,7 +176,7 @@ async function revenueTotals(locationId: string | null | undefined, start: Date,
   const [row] = await db
     .select({
       invoices: sql<number>`count(distinct ${payment.invoiceId})::int`,
-      revenue: sql<number>`coalesce(sum(${payment.amount}), 0)::int`,
+      revenue: sql<number>`coalesce(sum(${payment.amount}), 0)::bigint`.mapWith(Number),
     })
     .from(payment)
     .where(
@@ -230,7 +230,7 @@ async function revenueReport(
     )
     SELECT to_char(periods.period, 'YYYY-MM-DD') AS period,
            count(DISTINCT pays.invoice_id)::int AS invoices,
-           coalesce(sum(pays.amount), 0)::int AS revenue
+           coalesce(sum(pays.amount), 0)::bigint AS revenue
     FROM periods LEFT JOIN pays ON pays.period = periods.period
     GROUP BY periods.period
     ORDER BY periods.period

@@ -177,7 +177,7 @@ export const dashboardRouter = {
 
     const revenue = (r: Range) =>
       db
-        .select({ total: sql<number>`coalesce(sum(${payment.amount}), 0)::int` })
+        .select({ total: sql<number>`coalesce(sum(${payment.amount}), 0)::bigint`.mapWith(Number) })
         .from(payment)
         .where(and(livePaymentAtLocation(loc), within(payment.createdAt, r)))
         .then((rows) => rows[0]?.total ?? 0);
