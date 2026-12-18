@@ -26,6 +26,7 @@ Internal packages are consumed as TypeScript source (no build step), through the
    - `publicProcedure`: no session needed.
    - `protectedProcedure`: any signed-in user, else `UNAUTHORIZED`.
    - `requireRole(...)`: signed-in user with one of the listed roles, else `FORBIDDEN`.
+   - `requireModule(...)`: signed-in user whose role has at least one of the listed modules (see Roles and access), else `FORBIDDEN`. Read from the database on every call.
    - `priceAdjustProcedure`: admins, or users whose `can_adjust_prices` flag is true. The flag is re-read from the database on every call so revoking it takes effect immediately.
 5. The handler validates input with Zod and calls Drizzle directly or an Effect service. `runEffect` (`packages/api/src/services/run-effect.ts`) maps tagged service errors (for example `InvoiceHasPayments`, `PaymentExceedsBalance`) to `ORPCError` codes and user-facing messages.
 6. The client shows errors through Sonner toasts wired into the QueryClient.
@@ -52,7 +53,11 @@ Admins may sign in to any location. The header lets signed-in users switch locat
 
 ## Roles and access
 
-Roles are the `user_role` enum: `admin`, `floorManager`, `cashier`, `technician`, `manager`. Page access is defined in `apps/web/src/lib/route-permissions.ts` (and the `beforeLoad: requireRoles(...)` guard on each route). The API enforces the same rules independently through the procedure builders, so hiding a page is never the only protection.
+Roles are the `user_role` enum: `admin`, `floorManager`, `cashier`, `technician`, `manager`.
+
+Access to the Floor, Cashier, Technician, Inventory and Customers sections is configurable per role in **Manage > Access**. The defaults live in `DEFAULT_ROLE_ACCESS` (`packages/db/src/access.ts`); the `role_access` table stores only the admin's overrides. Admin always has every section, and Employees, Manage and Daily report stay admin only. The `/_app` layout loads the current role's sections (`getAccess` server function) on every navigation; routes guard with `beforeLoad: requireModule(...)` (or `requireRoles(["admin"])`) and links use `useModuleAccess()` from `apps/web/src/lib/route-permissions.ts`. The API enforces the same rules independently through `requireModule(...)` procedures, so hiding a page is never the only protection.
+
+The table shows the defaults:
 
 | Area / page                                   |  admin  | floorManager | cashier | manager | technician |
 | --------------------------------------------- | :-----: | :----------: | :-----: | :-----: | :--------: |
@@ -60,7 +65,7 @@ Roles are the `user_role` enum: `admin`, `floorManager`, `cashier`, `technician`
 | Floor (quotes)                                |   yes   |     yes      |         |         |            |
 | Cashier (invoices, payments)                  |   yes   |              |   yes   |   yes   |            |
 | Technician (job board)                        |   yes   |              |         |  view   |    yes     |
-| Inventory                                     |   yes   |              |   yes   |   yes   |            |
+| Inventory                                     |   yes   |     yes      |   yes   |   yes   |            |
 | Customers                                     |   yes   |     yes      |   yes   |   yes   |            |
 | Employees                                     |   yes   |              |         |         |            |
 | Manage (catalog, pricing, loyalty, locations) |   yes   |              |         |         |            |
@@ -69,10 +74,11 @@ Roles are the `user_role` enum: `admin`, `floorManager`, `cashier`, `technician`
 
 Details worth knowing:
 
-- Technician actions (accept, complete, reverse, set due date, upload proofs) use `technicianProcedure` = admin or technician. A manager can open the technician pages (`jobBoardProcedure`) but cannot act on jobs.
+- Technician actions (accept, complete, reverse, set due date, upload proofs) use `technicianProcedure` = admin or technician, whatever the Access settings say. Other roles with the Technician section (`jobBoardProcedure`) can view the board but cannot act on jobs.
+- Editing and deleting customers uses `floorManagerProcedure`, i.e. the Floor section. The Customers section alone gives read access.
 - Only admins can delete quotes and invoices, approve discounts, respond to modification and approval requests, and manage catalog, prices, employees and locations.
 - Fixed-amount quote discounts are admin only. A floor manager entering a percentage discount creates a discount request for an admin (`discount.service.ts`, page `/discount-approvals/$requestId`).
-- Dashboard attention badges are visible to everyone, but the lists behind them follow the roles above (`ATTENTION_LIST_ROLES` in `packages/api/src/routers/dashboard.ts`).
+- Dashboard attention badges are visible to everyone, but the lists behind them follow the sections above (`ATTENTION_LIST_MODULES` in `packages/api/src/routers/dashboard.ts`).
 - Admins can always send an invoice to the Technician, even with a balance. Everyone else needs admin approval when there is a balance (see below).
 
 ## Main business flow
@@ -134,7 +140,7 @@ Both flows use the table `invoice_modification_request` (`packages/db/src/schema
 
 Rules (`packages/api/src/services/invoice-modification.service.ts`):
 
-- Requests are created by `cashierProcedure` roles (admin, cashier, manager) and assigned to one active (not banned) admin chosen in the dialog. Only that admin can approve or reject, on `/modification-requests/$requestId`.
+- Requests are created by roles with the Cashier section (`cashierProcedure`; by default admin, cashier, manager) and assigned to one active (not banned) admin chosen in the dialog. Only that admin can approve or reject, on `/modification-requests/$requestId`.
 - A partial unique index (`invoice_modification_request_one_pending` on `invoice_id, type WHERE status = 'pending'`) allows at most one pending request of each type per invoice.
 - A `modification` request requires the invoice to be in the cashier queue. A `send_to_technician` request is refused if jobs already exist or the balance is zero.
 - Non-admins cannot send an invoice with a balance to the Technician unless an approved `send_to_technician` request exists (`TechnicianApprovalRequired`). Admins bypass the approval (`bypassApproval` in `cashier.jobs.sendToTechnician`).
