@@ -1,23 +1,46 @@
-import { redirect } from "@tanstack/react-router";
+import { redirect, useRouteContext } from "@tanstack/react-router";
 
+import type { AccessModule } from "@rim-genie/db/access";
 import type { UserRole } from "@rim-genie/db/schema";
 
-const ROUTE_PERMISSIONS: Record<string, UserRole[] | null> = {
+const ROUTE_ACCESS: Record<string, AccessModule | "admin" | null> = {
   "/dashboard": null,
-  "/floor": ["admin", "floorManager"],
-  "/cashier": ["admin", "cashier", "manager"],
-  "/technician": ["admin", "technician", "manager"],
-  "/inventory": ["admin", "cashier", "manager"],
-  "/employees": ["admin"],
-  "/customers": ["admin", "floorManager", "cashier", "manager"],
-  "/manage": ["admin"],
-  "/reports/daily": ["admin"],
+  "/floor": "floor",
+  "/cashier": "cashier",
+  "/technician": "technician",
+  "/inventory": "inventory",
+  "/employees": "admin",
+  "/customers": "customers",
+  "/manage": "admin",
+  "/reports/daily": "admin",
 };
 
-export function hasRouteAccess(route: string, role: UserRole | undefined): boolean {
-  const allowedRoles = ROUTE_PERMISSIONS[route];
-  if (allowedRoles === null || allowedRoles === undefined) return true;
-  return !!role && allowedRoles.includes(role);
+export function hasRouteAccess(
+  route: string,
+  role: string | null | undefined,
+  modules: readonly AccessModule[],
+): boolean {
+  const required = ROUTE_ACCESS[route];
+  if (required === null || required === undefined) return true;
+  if (required === "admin") return role === "admin";
+  return modules.includes(required);
+}
+
+export function useModuleAccess() {
+  const { session, access } = useRouteContext({ from: "/_app" });
+  const role = session.user.role;
+  return {
+    canAccess: (module: AccessModule) => access.includes(module),
+    canOpenRoute: (route: string) => hasRouteAccess(route, role, access),
+  };
+}
+
+export function requireModule(module: AccessModule) {
+  return ({ context }: { context: { access: readonly AccessModule[] } }) => {
+    if (!context.access.includes(module)) {
+      throw redirect({ to: "/dashboard" });
+    }
+  };
 }
 
 export function requireRoles(roles: UserRole[]) {

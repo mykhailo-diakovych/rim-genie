@@ -2,7 +2,7 @@ import { useMemo } from "react";
 
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 
-import { requireRoles } from "@/lib/route-permissions";
+import { requireModule } from "@/lib/route-permissions";
 import { usePersistedState } from "@/lib/use-persisted-state";
 import { AssignDetailView } from "@/components/technician/assign-detail-view";
 import { CompletedDetailView } from "@/components/technician/completed-detail-view";
@@ -19,7 +19,7 @@ export const Route = createFileRoute("/_app/technician/$invoiceId")({
       ? (search.source as Source)
       : "in-progress",
   }),
-  beforeLoad: requireRoles(["admin", "technician", "manager"]),
+  beforeLoad: requireModule("technician"),
   head: () => ({
     meta: [{ title: "Rim-Genie | Job Details" }],
   }),

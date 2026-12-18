@@ -5,7 +5,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 
 import { parseDateRange, type DateRange } from "@/components/ui/date-range-filter";
 import { usePersistedState } from "@/lib/use-persisted-state";
-import { requireRoles } from "@/lib/route-permissions";
+import { requireModule } from "@/lib/route-permissions";
 import { cn } from "@/lib/utils";
 import { AssignJobCard } from "@/components/technician/assign-job-card";
 import { CompletedJobCard } from "@/components/technician/completed-job-card";
@@ -18,7 +18,7 @@ import { orpc } from "@/utils/orpc";
 const TAB_VALUES = TAB_CONFIG.map((t) => t.value);
 
 export const Route = createFileRoute("/_app/technician/")({
-  beforeLoad: requireRoles(["admin", "technician", "manager"]),
+  beforeLoad: requireModule("technician"),
   head: () => ({
     meta: [{ title: "Rim-Genie | Technician" }],
   }),

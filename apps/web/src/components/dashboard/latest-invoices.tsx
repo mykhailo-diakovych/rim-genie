@@ -6,16 +6,14 @@ import { ChevronRight, Mail, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { formatBusinessDateTime } from "@rim-genie/db/format-date";
-import type { UserRole } from "@rim-genie/db/schema";
 
 import { ExportButton } from "@/components/dashboard/export-button";
 import { FilterSelect } from "@/components/dashboard/filter-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Pagination } from "@/components/ui/pagination";
-import { authClient } from "@/lib/auth-client";
 import { formatCents } from "@/lib/format-currency";
-import { hasRouteAccess } from "@/lib/route-permissions";
+import { useModuleAccess } from "@/lib/route-permissions";
 import { useDebounce } from "@/lib/use-debounce";
 import { orpc } from "@/utils/orpc";
 
@@ -45,8 +43,7 @@ export const PAYMENT_STATUSES = {
 export type PaymentStatusFilter = keyof typeof PAYMENT_STATUSES;
 
 export function LatestInvoices({ dateFrom, dateTo }: { dateFrom?: string; dateTo?: string }) {
-  const { data: session } = authClient.useSession();
-  const canOpenCashier = hasRouteAccess("/cashier", session?.user.role as UserRole | undefined);
+  const canOpenCashier = useModuleAccess().canAccess("cashier");
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search.trim());
   const [dateType, setDateType] = useState<DateType>("invoice");

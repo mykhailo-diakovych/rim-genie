@@ -4,14 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { formatBusinessDate } from "@rim-genie/db/format-date";
-import type { UserRole } from "@rim-genie/db/schema";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { authClient } from "@/lib/auth-client";
 import { formatCents } from "@/lib/format-currency";
-import { hasRouteAccess } from "@/lib/route-permissions";
+import { useModuleAccess } from "@/lib/route-permissions";
 import { orpc } from "@/utils/orpc";
 
 export type AttentionKind = "unassigned" | "overdue" | "missing" | "ready" | "unpaid";
@@ -49,14 +47,14 @@ function formatInvoiceNumber(invoiceNumber: number) {
 const LINK_CLASS = "text-blue hover:underline";
 
 function JobInvoiceLink({
-  role,
+  canOpenRoute,
   row,
 }: {
-  role: UserRole | undefined;
+  canOpenRoute: (route: string) => boolean;
   row: { invoiceId: string; invoiceNumber: number; customerId: string; status: string };
 }) {
   const label = formatInvoiceNumber(row.invoiceNumber);
-  if (hasRouteAccess("/technician", role)) {
+  if (canOpenRoute("/technician")) {
     return (
       <Link
         to="/technician/$invoiceId"
@@ -68,7 +66,7 @@ function JobInvoiceLink({
       </Link>
     );
   }
-  if (hasRouteAccess("/customers", role)) {
+  if (canOpenRoute("/customers")) {
     return (
       <Link
         to="/customers/$customerId/jobs/$invoiceId"
@@ -83,21 +81,21 @@ function JobInvoiceLink({
 }
 
 function InvoiceLink({
-  role,
+  canOpenRoute,
   row,
 }: {
-  role: UserRole | undefined;
+  canOpenRoute: (route: string) => boolean;
   row: { id: string; invoiceNumber: number; customerId: string };
 }) {
   const label = formatInvoiceNumber(row.invoiceNumber);
-  if (hasRouteAccess("/cashier", role)) {
+  if (canOpenRoute("/cashier")) {
     return (
       <Link to="/cashier/$invoiceId" params={{ invoiceId: row.id }} className={LINK_CLASS}>
         {label}
       </Link>
     );
   }
-  if (hasRouteAccess("/customers", role)) {
+  if (canOpenRoute("/customers")) {
     return (
       <Link
         to="/customers/$customerId"
@@ -111,7 +109,13 @@ function InvoiceLink({
   return <>{label}</>;
 }
 
-function AttentionRows({ kind, role }: { kind: AttentionKind; role: UserRole | undefined }) {
+function AttentionRows({
+  kind,
+  canOpenRoute,
+}: {
+  kind: AttentionKind;
+  canOpenRoute: (route: string) => boolean;
+}) {
   const { data, isLoading } = useQuery(
     orpc.dashboard.attentionList.queryOptions({ input: { kind } }),
   );
@@ -149,7 +153,7 @@ function AttentionRows({ kind, role }: { kind: AttentionKind; role: UserRole | u
       rows = data.rows.map((r) => ({
         id: r.id,
         cells: [
-          <JobInvoiceLink role={role} row={r} />,
+          <JobInvoiceLink canOpenRoute={canOpenRoute} row={r} />,
           r.customerName,
           r.technicianName ?? "—",
           <StatusBadge status={r.status} />,
@@ -161,7 +165,7 @@ function AttentionRows({ kind, role }: { kind: AttentionKind; role: UserRole | u
       rows = data.rows.map((r) => ({
         id: r.id,
         cells: [
-          <JobInvoiceLink role={role} row={r} />,
+          <JobInvoiceLink canOpenRoute={canOpenRoute} row={r} />,
           r.customerName,
           <StatusBadge status={r.status} />,
           formatBusinessDate(r.createdAt),
@@ -173,7 +177,7 @@ function AttentionRows({ kind, role }: { kind: AttentionKind; role: UserRole | u
       rows = data.rows.map((r) => ({
         id: r.id,
         cells: [
-          <InvoiceLink role={role} row={r} />,
+          <InvoiceLink canOpenRoute={canOpenRoute} row={r} />,
           r.customerName,
           formatCents(r.total),
           formatBusinessDate(r.createdAt),
@@ -197,8 +201,7 @@ function AttentionRows({ kind, role }: { kind: AttentionKind; role: UserRole | u
 }
 
 export function AttentionListDialog({ kind, title, onOpenChange }: AttentionListDialogProps) {
-  const { data: session } = authClient.useSession();
-  const role = session?.user.role as UserRole | undefined;
+  const { canOpenRoute } = useModuleAccess();
 
   return (
     <Dialog open={kind !== null} onOpenChange={onOpenChange}>
@@ -222,10 +225,10 @@ export function AttentionListDialog({ kind, title, onOpenChange }: AttentionList
                 </tr>
               </thead>
               <tbody>
-                <AttentionRows kind={kind} role={role} />
+                <AttentionRows kind={kind} canOpenRoute={canOpenRoute} />
               </tbody>
             </table>
-            {PAGE_LINKS[kind] && hasRouteAccess(PAGE_LINKS[kind].to, role) && (
+            {PAGE_LINKS[kind] && canOpenRoute(PAGE_LINKS[kind].to) && (
               <div className="flex justify-end pt-3">
                 <Button
                   variant="outline"

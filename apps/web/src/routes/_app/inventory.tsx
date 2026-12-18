@@ -25,7 +25,7 @@ import { usePersistedState } from "@/lib/use-persisted-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDebounce } from "@/lib/use-debounce";
 import { cn } from "@/lib/utils";
-import { requireRoles } from "@/lib/route-permissions";
+import { requireModule } from "@/lib/route-permissions";
 
 export const Route = createFileRoute("/_app/inventory")({
   validateSearch: (
@@ -34,7 +34,7 @@ export const Route = createFileRoute("/_app/inventory")({
     tab: TAB_CONFIG.some((t) => t.value === search.tab) ? (search.tab as TabValue) : undefined,
     dateRange: isDatePreset(search.dateRange) ? search.dateRange : undefined,
   }),
-  beforeLoad: requireRoles(["admin", "cashier", "manager"]),
+  beforeLoad: requireModule("inventory"),
   head: () => ({
     meta: [{ title: "Rim-Genie | Inventory" }],
   }),

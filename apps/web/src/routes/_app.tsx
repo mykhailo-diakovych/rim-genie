@@ -3,15 +3,16 @@ import { Outlet, createFileRoute, redirect, useParams } from "@tanstack/react-ro
 import { AppFooter } from "@/components/layout/app-footer";
 import { AppHeader } from "@/components/layout/app-header";
 import { AppSidebar } from "@/components/layout/app-sidebar";
+import { getAccess } from "@/functions/get-access";
 import { getUser } from "@/functions/get-user";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ location }) => {
-    const session = await getUser();
+    const [session, access] = await Promise.all([getUser(), getAccess()]);
     if (!session) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
-    return { session };
+    return { session, access };
   },
   component: AppLayout,
 });
