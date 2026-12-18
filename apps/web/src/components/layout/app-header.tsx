@@ -73,6 +73,7 @@ export function AppHeader() {
 
   async function handleSignOut() {
     await authClient.signOut();
+    queryClient.clear();
     void navigate({ to: "/login" });
   }
 

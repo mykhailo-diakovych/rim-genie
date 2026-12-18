@@ -1,11 +1,8 @@
 import { useMatchRoute, Link } from "@tanstack/react-router";
 import { tv } from "tailwind-variants";
 
-import type { UserRole } from "@rim-genie/db/schema";
-
 import { cn } from "@/lib/utils";
-import { authClient } from "@/lib/auth-client";
-import { hasRouteAccess } from "@/lib/route-permissions";
+import { useModuleAccess } from "@/lib/route-permissions";
 import { m } from "@/paraglide/messages";
 import {
   IconCashier,
@@ -104,11 +101,10 @@ interface AppSidebarProps {
 
 export function AppSidebar({ horizontal = false, className }: AppSidebarProps) {
   const matchRoute = useMatchRoute();
-  const { data: session } = authClient.useSession();
-  const userRole = session?.user.role as UserRole | undefined;
+  const { canOpenRoute } = useModuleAccess();
   const orientation = horizontal ? "horizontal" : "vertical";
 
-  const visibleItems = NAV_ITEMS.filter((item) => hasRouteAccess(item.to, userRole));
+  const visibleItems = NAV_ITEMS.filter((item) => canOpenRoute(item.to));
 
   if (horizontal) {
     return (

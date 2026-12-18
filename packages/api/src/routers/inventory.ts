@@ -5,7 +5,7 @@ import type { SQL } from "drizzle-orm";
 import { db } from "@rim-genie/db";
 import { customer, inventoryRecord, invoice, job, payment } from "@rim-genie/db/schema";
 
-import { inventoryProcedure, requireRole } from "../index";
+import { inventoryProcedure, recordViewerProcedure } from "../index";
 import { missingJob, readyForPickupJob } from "../lib/classifications";
 import * as InventoryService from "../services/inventory.service";
 import * as JobService from "../services/job.service";
@@ -217,7 +217,7 @@ export const inventoryRouter = {
   },
 
   pickups: {
-    getByInvoiceId: requireRole("admin", "floorManager", "cashier", "manager")
+    getByInvoiceId: recordViewerProcedure
       .input(z.object({ invoiceId: z.string() }))
       .handler(async ({ input }) => {
         return runEffect(JobService.getPickupByInvoiceId(input.invoiceId));

@@ -3,8 +3,6 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { Eye, Plus, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 
-import type { UserRole } from "@rim-genie/db/schema";
-
 import { CustomerCard, CustomerCardSkeleton } from "@/components/customers/customer-card";
 import { CustomerModal } from "@/components/customers/customer-modal";
 import { Button } from "@/components/ui/button";
@@ -17,14 +15,12 @@ import {
 } from "@/components/ui/date-range-filter";
 import { usePersistedState } from "@/lib/use-persisted-state";
 import { authClient } from "@/lib/auth-client";
-import { requireRoles } from "@/lib/route-permissions";
+import { requireModule, useModuleAccess } from "@/lib/route-permissions";
 import { m } from "@/paraglide/messages";
 import { client, orpc } from "@/utils/orpc";
 
-const CAN_EDIT_ROLES: UserRole[] = ["admin", "floorManager"];
-
 export const Route = createFileRoute("/_app/customers/")({
-  beforeLoad: requireRoles(["admin", "floorManager", "cashier", "manager"]),
+  beforeLoad: requireModule("customers"),
   head: () => ({
     meta: [{ title: "Rim-Genie | Customers" }],
   }),
@@ -47,9 +43,8 @@ function IconEdit({ className }: { className?: string }) {
 
 function CustomersPage() {
   const { data: session } = authClient.useSession();
-  const userRole = session?.user.role as UserRole | undefined;
-  const canEdit = !!userRole && CAN_EDIT_ROLES.includes(userRole);
-  const isAdmin = userRole === "admin";
+  const canEdit = useModuleAccess().canAccess("floor");
+  const isAdmin = session?.user.role === "admin";
 
   const [dateRange, setDateRange] = usePersistedState<DateRange>(
     "customers.dateRange",

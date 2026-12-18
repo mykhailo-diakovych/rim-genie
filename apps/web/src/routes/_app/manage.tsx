@@ -5,6 +5,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { MapPin, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { AccessTab } from "@/components/manage/access-tab";
 import { ColorsTab } from "@/components/manage/colors-tab";
 import { JobTypesTab } from "@/components/manage/job-types-tab";
 import { PricingConfigTab } from "@/components/manage/pricing-config-tab";
@@ -23,7 +24,8 @@ type ManageTab =
   | "vehicle-sizes"
   | "colors"
   | "loyalty"
-  | "locations";
+  | "locations"
+  | "access";
 
 export const Route = createFileRoute("/_app/manage")({
   validateSearch: (search: Record<string, unknown>): { tab: ManageTab } => ({
@@ -36,6 +38,7 @@ export const Route = createFileRoute("/_app/manage")({
         "colors",
         "loyalty",
         "locations",
+        "access",
       ] as const
     ).includes(search.tab as ManageTab)
       ? (search.tab as ManageTab)
@@ -408,6 +411,7 @@ function ManagePage() {
           <TabsTrigger value="pricing-config">Pricing Config</TabsTrigger>
           <TabsTrigger value="loyalty">{m.loyalty_tab()}</TabsTrigger>
           <TabsTrigger value="locations">Locations</TabsTrigger>
+          <TabsTrigger value="access">Access</TabsTrigger>
         </TabsList>
 
         <div className="min-w-0 flex-1">
@@ -437,6 +441,10 @@ function ManagePage() {
 
           <TabsContent value="locations">
             <LocationsTab />
+          </TabsContent>
+
+          <TabsContent value="access">
+            <AccessTab />
           </TabsContent>
         </div>
       </Tabs>

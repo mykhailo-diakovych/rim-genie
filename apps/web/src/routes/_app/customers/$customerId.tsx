@@ -28,16 +28,15 @@ import {
 } from "@/components/ui/dialog";
 import type { AppRouterClient } from "@rim-genie/api/routers/index";
 import { isQuoteEditable } from "@rim-genie/db/quote-status";
-import type { UserRole } from "@rim-genie/db/schema";
 
 import { authClient } from "@/lib/auth-client";
 import { formatCents } from "@/lib/format-currency";
-import { hasRouteAccess, requireRoles } from "@/lib/route-permissions";
+import { requireModule, useModuleAccess } from "@/lib/route-permissions";
 import { m } from "@/paraglide/messages";
 import { client, orpc } from "@/utils/orpc";
 
 export const Route = createFileRoute("/_app/customers/$customerId")({
-  beforeLoad: requireRoles(["admin", "floorManager", "cashier", "manager"]),
+  beforeLoad: requireModule("customers"),
   head: () => ({
     meta: [{ title: "Rim-Genie | Customer" }],
   }),
@@ -420,7 +419,7 @@ function CustomerProfilePage() {
 
   const { data: session } = authClient.useSession();
   const isAdmin = session?.user?.role === "admin";
-  const canOpenCashier = hasRouteAccess("/cashier", session?.user?.role as UserRole | undefined);
+  const canOpenCashier = useModuleAccess().canAccess("cashier");
 
   const { data: customer, isLoading } = useQuery(
     orpc.floor.customers.getById.queryOptions({ input: { id: customerId } }),

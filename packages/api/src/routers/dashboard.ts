@@ -16,9 +16,11 @@ import {
 import type { AnyColumn, SQL } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
-import { customer, invoice, job, payment, user, type UserRole } from "@rim-genie/db/schema";
+import type { AccessModule } from "@rim-genie/db/access";
+import { customer, invoice, job, payment, user } from "@rim-genie/db/schema";
 
 import { protectedProcedure } from "../index";
+import { getRoleModules } from "../lib/access";
 import {
   invoiceAtLocation,
   missingJob,
@@ -95,21 +97,19 @@ const ATTENTION_KINDS = ["unassigned", "overdue", "missing", "ready", "unpaid"] 
 
 type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
-const INVENTORY_ROLES: UserRole[] = ["admin", "cashier", "manager"];
-
 // The badge counts stay visible to every role; the records behind them only to roles
 // that can already see that data elsewhere in the app.
-const ATTENTION_LIST_ROLES: Record<AttentionKind, UserRole[] | null> = {
+const ATTENTION_LIST_MODULES: Record<AttentionKind, AccessModule[] | null> = {
   unassigned: null,
   overdue: null,
-  missing: INVENTORY_ROLES,
-  ready: INVENTORY_ROLES,
-  unpaid: ["admin", "floorManager", "cashier", "manager"],
+  missing: ["inventory"],
+  ready: ["inventory"],
+  unpaid: ["floor", "cashier", "inventory", "customers"],
 };
 
-function canListAttention(kind: AttentionKind, role: string | null | undefined): boolean {
-  const roles = ATTENTION_LIST_ROLES[kind];
-  return roles === null || (!!role && roles.includes(role as UserRole));
+function canListAttention(kind: AttentionKind, granted: readonly AccessModule[]): boolean {
+  const modules = ATTENTION_LIST_MODULES[kind];
+  return modules === null || modules.some((module) => granted.includes(module));
 }
 
 // Lifetime on purpose: open items must not drop out of view because of the date filter.
@@ -350,13 +350,13 @@ export const dashboardRouter = {
         .where(unpaidInvoice(loc))
         .then((rows) => rows[0]?.count ?? 0),
     ]);
-    const role = context.session.user.role;
+    const granted = await getRoleModules(context.session.user.role);
 
     const item = (id: AttentionKind, count: number, severity: "high" | "medium") => ({
       id,
       count,
       severity,
-      canList: canListAttention(id, role),
+      canList: canListAttention(id, granted),
     });
 
     return {
@@ -373,7 +373,7 @@ export const dashboardRouter = {
   attentionList: protectedProcedure
     .input(z.object({ kind: z.enum(ATTENTION_KINDS) }))
     .handler(async ({ input, context }) => {
-      if (!canListAttention(input.kind, context.session.user.role)) {
+      if (!canListAttention(input.kind, await getRoleModules(context.session.user.role))) {
         throw new ORPCError("FORBIDDEN");
       }
 

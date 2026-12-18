@@ -4,7 +4,6 @@ import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { formatBusinessDate } from "@rim-genie/db/format-date";
-import type { UserRole } from "@rim-genie/db/schema";
 
 import { PAYMENT_STATUSES, type PaymentStatusFilter } from "@/components/dashboard/latest-invoices";
 import { ExportButton } from "@/components/dashboard/export-button";
@@ -17,9 +16,8 @@ import {
   type DateRange,
 } from "@/components/ui/date-range-filter";
 import { Pagination } from "@/components/ui/pagination";
-import { authClient } from "@/lib/auth-client";
 import { formatCents } from "@/lib/format-currency";
-import { hasRouteAccess } from "@/lib/route-permissions";
+import { useModuleAccess } from "@/lib/route-permissions";
 import { usePersistedState } from "@/lib/use-persisted-state";
 import { cn } from "@/lib/utils";
 import { orpc } from "@/utils/orpc";
@@ -57,8 +55,7 @@ const th = cn(tableHeadCell, "text-left whitespace-nowrap");
 const td = cn(tableCell, "align-top");
 
 export function CompletedJobs() {
-  const { data: session } = authClient.useSession();
-  const canOpenCashier = hasRouteAccess("/cashier", session?.user.role as UserRole | undefined);
+  const canOpenCashier = useModuleAccess().canAccess("cashier");
   const [dateRange, setDateRangeState] = usePersistedState<DateRange>(
     "dashboard.completedJobs.dateRange",
     "30d",

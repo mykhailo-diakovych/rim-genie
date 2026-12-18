@@ -2,9 +2,11 @@ import { ORPCError, os } from "@orpc/server";
 import { eq } from "drizzle-orm";
 
 import { db } from "@rim-genie/db";
+import type { AccessModule } from "@rim-genie/db/access";
 import { user } from "@rim-genie/db/schema";
 import type { UserRole } from "@rim-genie/db/schema";
 import type { Context } from "./context";
+import { canAccessAny } from "./lib/access";
 
 export const o = os.$context<Context>();
 
@@ -33,6 +35,15 @@ export const requireRole = (...roles: UserRole[]) =>
     return next({ context });
   });
 
+// Read from the DB on every call so a change in Manage > Access applies immediately.
+export const requireModule = (...modules: AccessModule[]) =>
+  protectedProcedure.use(async ({ context, next }) => {
+    if (!(await canAccessAny(context.session.user.role, modules))) {
+      throw new ORPCError("FORBIDDEN");
+    }
+    return next({ context });
+  });
+
 // canAdjustPrices is re-read from the DB (not the session) so revocation is immediate.
 export const priceAdjustProcedure = protectedProcedure.use(async ({ context, next }) => {
   if ((context.session.user.role as UserRole | null | undefined) === "admin") {
@@ -55,8 +66,9 @@ export const priceAdjustProcedure = protectedProcedure.use(async ({ context, nex
 });
 
 export const adminProcedure = requireRole("admin");
-export const floorManagerProcedure = requireRole("admin", "floorManager");
-export const cashierProcedure = requireRole("admin", "cashier", "manager");
+export const floorManagerProcedure = requireModule("floor");
+export const cashierProcedure = requireModule("cashier");
 export const technicianProcedure = requireRole("admin", "technician");
-export const jobBoardProcedure = requireRole("admin", "technician", "manager");
-export const inventoryProcedure = requireRole("admin", "cashier", "manager");
+export const jobBoardProcedure = requireModule("technician");
+export const inventoryProcedure = requireModule("inventory");
+export const recordViewerProcedure = requireModule("floor", "cashier", "inventory", "customers");
