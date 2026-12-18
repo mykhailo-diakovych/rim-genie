@@ -5,6 +5,7 @@ import { db } from "@rim-genie/db";
 import { location } from "@rim-genie/db/schema";
 
 import { protectedProcedure, publicProcedure } from "../index";
+import { accessRouter } from "./access";
 import { cashierRouter } from "./cashier";
 import { catalogRouter } from "./catalog";
 import { dashboardRouter } from "./dashboard";
@@ -37,6 +38,7 @@ export const appRouter = {
       .where(isNull(location.deletedAt))
       .orderBy(asc(location.name));
   }),
+  access: accessRouter,
   cashier: cashierRouter,
   catalog: catalogRouter,
   discount: discountRouter,
