@@ -30,7 +30,7 @@ import {
   floorManagerProcedure,
   priceAdjustProcedure,
   protectedProcedure,
-  requireRole,
+  recordViewerProcedure,
 } from "../index";
 import * as DiscountService from "../services/discount.service";
 import * as InvoiceService from "../services/invoice.service";
@@ -223,7 +223,7 @@ export const floorRouter = {
         return rows[0]!;
       }),
 
-    list: requireRole("admin", "floorManager", "cashier", "manager")
+    list: recordViewerProcedure
       .input(
         z.object({ dateFrom: z.string().optional(), dateTo: z.string().optional() }).optional(),
       )

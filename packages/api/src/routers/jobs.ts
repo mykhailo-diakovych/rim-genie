@@ -5,12 +5,10 @@ import { z } from "zod";
 import { db } from "@rim-genie/db";
 import { invoice } from "@rim-genie/db/schema";
 
-import { requireRole } from "../index";
-
-const jobViewerProcedure = requireRole("admin", "floorManager", "cashier", "manager");
+import { recordViewerProcedure } from "../index";
 
 export const jobsRouter = {
-  getByInvoice: jobViewerProcedure
+  getByInvoice: recordViewerProcedure
     .input(z.object({ invoiceId: z.string() }))
     .handler(async ({ input }) => {
       const row = await db.query.invoice.findFirst({

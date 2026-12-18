@@ -1,17 +1,17 @@
 import { Effect } from "effect";
 import { z } from "zod";
 
-import { adminProcedure, requireRole, technicianProcedure } from "../index";
+import { adminProcedure, requireModule, technicianProcedure } from "../index";
 import { PROOF_MIME_TYPES } from "../lib/proof-limits";
 import * as ProofService from "../services/proof.service";
 import { runEffect } from "../services/run-effect";
 
-const proofViewerProcedure = requireRole(
-  "admin",
-  "technician",
-  "floorManager",
+const proofViewerProcedure = requireModule(
+  "floor",
   "cashier",
-  "manager",
+  "technician",
+  "inventory",
+  "customers",
 );
 
 export const proofFileSchema = z.object({
